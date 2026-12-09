@@ -1,5 +1,5 @@
 // AstryxTube command interceptor & custom action dispatcher.
-import { configWrite, configRead } from './config.js';
+import { configWrite, configRead, isKnownConfigKey } from './config.js';
 import showAstryxSettings, { optionShow } from './ui/settings.js';
 import { speedSettings } from './ui/speedUI.js';
 import { buttonItem, showToast } from './utils/ytUI.js';
@@ -22,7 +22,7 @@ function dispatchCustomAction(action, parameters) {
     case 'SKIP': {
       document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', keyCode: 27, which: 27, bubbles: true, cancelable: true }));
       const video = document.querySelector('video');
-      if (video && typeof parameters?.time === 'number') {
+      if (video && typeof parameters?.time === 'number' && Number.isFinite(parameters.time) && parameters.time >= 0) {
         video.currentTime = parameters.time;
       }
       break;
@@ -71,7 +71,7 @@ export function patchResolveCommand() {
         const itemKey = setting?.clientSettingEnum?.item;
         if (!itemKey) continue;
 
-        if (!itemKey.includes('_')) {
+        if (!itemKey.includes('_') && isKnownConfigKey(itemKey)) {
           handledAstryxSetting = true;
           const valKey = Object.keys(setting).find((k) => k.endsWith('Value'));
           if (!valKey) continue;

@@ -5,6 +5,10 @@ const TCL_CERTIFIED_UA =
 
 const RETRY_GUARD_KEY = 'astryxtube-ua-fallback-tried';
 
+function isValidUserAgent(ua) {
+  return typeof ua === 'string' && ua.length > 0 && ua.length <= 512 && /^[\x20-\x7E]+$/.test(ua);
+}
+
 function checkUnsupportedGate() {
   if (
     document.querySelector('.content-container') &&
@@ -13,7 +17,8 @@ function checkUnsupportedGate() {
   ) {
     try {
       window.sessionStorage.setItem(RETRY_GUARD_KEY, '1');
-      const saved = window.localStorage.getItem('astryxtube-ua') || TCL_CERTIFIED_UA;
+      const rawSaved = window.localStorage.getItem('astryxtube-ua');
+      const saved = isValidUserAgent(rawSaved) ? rawSaved : TCL_CERTIFIED_UA;
       window.localStorage.setItem('astryxtube-ua', saved);
       window.h5vcc.astryxtube.SetUserAgent(saved);
       location.reload();

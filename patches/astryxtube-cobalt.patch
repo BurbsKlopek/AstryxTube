@@ -1,8 +1,24 @@
 diff --git a/cobalt/android/BUILD.gn b/cobalt/android/BUILD.gn
-index a78eda338b1..0937c6c435f 100644
+index a78eda338b1..da9916f266e 100644
 --- a/cobalt/android/BUILD.gn
 +++ b/cobalt/android/BUILD.gn
-@@ -20,7 +20,7 @@ jinja_template("cobalt_manifest") {
+@@ -5,6 +5,15 @@ import("//cobalt/build/configs/cobalt.gni")
+ import("//third_party/icu/config.gni")
+ import("//third_party/jni_zero/jni_zero.gni")
+ 
++declare_args() {
++  # Contributors default to debug.keystore; release builds are re-signed with a
++  # private keystore outside git via scripts/build.sh (apksigner v1+v2+v3).
++  astryxtube_keystore_path = "../../../../.android/debug.keystore"
++  astryxtube_keystore_name = "androiddebugkey"
++  astryxtube_keystore_password = "android"
++}
++
++
+ java_cpp_template("cobalt_build_info_srcjar") {
+   sources = [ "apk/app/src/main/java/dev/cobalt/coat/CobaltBuildInfo.tmpl" ]
+   defines = []
+@@ -20,7 +29,7 @@ jinja_template("cobalt_manifest") {
    input = "//cobalt/shell/android/shell_apk/AndroidManifest.xml.jinja2"
    output = cobalt_manifest
    variables = [
@@ -11,7 +27,7 @@ index a78eda338b1..0937c6c435f 100644
      "build_type=$build_type",
    ]
  }
-@@ -349,7 +349,7 @@ shared_library_with_jni("libchrobalt") {
+@@ -349,7 +358,7 @@ shared_library_with_jni("libchrobalt") {
  }
  
  android_apk("cobalt_apk") {
@@ -20,19 +36,25 @@ index a78eda338b1..0937c6c435f 100644
    android_manifest = cobalt_manifest
    android_manifest_dep = ":cobalt_manifest"
    deps = [
-@@ -368,8 +368,8 @@ android_apk("cobalt_apk") {
+@@ -368,11 +377,11 @@ android_apk("cobalt_apk") {
    shared_libraries = [ ":libchrobalt" ]
    srcjar_deps = [ ":libchrobalt__jni_registration" ]
    include_size_info = is_official_build
 -  version_code = "203"
 -  version_name = "2.0.3"
-+  version_code = "100"
-+  version_name = "1.0.0"
-   keystore_path = "../../../../.android/debug.keystore"
-   keystore_name = "androiddebugkey"
-   keystore_password = "android"
+-  keystore_path = "../../../../.android/debug.keystore"
+-  keystore_name = "androiddebugkey"
+-  keystore_password = "android"
++  version_code = "101"
++  version_name = "1.0.1"
++  keystore_path = astryxtube_keystore_path
++  keystore_name = astryxtube_keystore_name
++  keystore_password = astryxtube_keystore_password
+ }
+ 
+ robolectric_binary("cobalt_coat_junit_tests") {
 diff --git a/cobalt/android/apk/app/src/main/java/dev/cobalt/coat/ArtworkDownloaderDefault.java b/cobalt/android/apk/app/src/main/java/dev/cobalt/coat/ArtworkDownloaderDefault.java
-index 1ca56bae0ed..2ffe5ba469e 100644
+index 1ca56bae0ed..4b68cc5601c 100644
 --- a/cobalt/android/apk/app/src/main/java/dev/cobalt/coat/ArtworkDownloaderDefault.java
 +++ b/cobalt/android/apk/app/src/main/java/dev/cobalt/coat/ArtworkDownloaderDefault.java
 @@ -1,17 +1,3 @@
@@ -53,7 +75,7 @@ index 1ca56bae0ed..2ffe5ba469e 100644
  package dev.cobalt.coat;
  
  import static dev.cobalt.util.Log.TAG;
-@@ -20,15 +6,17 @@ import android.graphics.Bitmap;
+@@ -20,46 +6,178 @@ import android.graphics.Bitmap;
  import android.graphics.BitmapFactory;
  import android.util.Pair;
  import dev.cobalt.util.Log;
@@ -61,74 +83,172 @@ index 1ca56bae0ed..2ffe5ba469e 100644
  import java.io.IOException;
  import java.io.InputStream;
  import java.net.HttpURLConnection;
++import java.net.InetAddress;
  import java.net.URL;
++import java.util.Locale;
  
--/**
+ /**
 - * Default implementation of ArtworkDownloader using java.net.HttpURLConnection to fetch artwork.
-- */
-+/** Default ArtworkDownloader with bounded timeouts, status checks, and 4 MiB memory cap. */
++ * Hardened ArtworkDownloader: HTTPS-only, allowlisted thumbnail hosts, private-IP SSRF guard,
++ * bounded redirect hops, 4 MiB wire cap, and two-pass inJustDecodeBounds bitmap decoding.
+  */
  public class ArtworkDownloaderDefault implements ArtworkDownloader {
 +  private static final int CONNECT_TIMEOUT_MS = 5000;
 +  private static final int READ_TIMEOUT_MS = 5000;
 +  private static final int MAX_ARTWORK_BYTES = 4 * 1024 * 1024;
++  private static final int MAX_REDIRECTS = 3;
++  private static final int MAX_SOURCE_DIMENSION = 8192;
++  private static final int MAX_DECODED_WIDTH = 1920;
++  private static final int MAX_DECODED_HEIGHT = 1080;
  
    public ArtworkDownloaderDefault() {}
  
-@@ -38,28 +26,52 @@ public class ArtworkDownloaderDefault implements ArtworkDownloader {
++  private static boolean isAllowedHost(String host) {
++    if (host == null || host.isEmpty()) {
++      return false;
++    }
++    String lower = host.toLowerCase(Locale.US);
++    return "ytimg.com".equals(lower)
++        || lower.endsWith(".ytimg.com")
++        || "ggpht.com".equals(lower)
++        || lower.endsWith(".ggpht.com")
++        || "googleusercontent.com".equals(lower)
++        || lower.endsWith(".googleusercontent.com")
++        || "dearrow-thumb.ajay.app".equals(lower);
++  }
++
++  private static boolean isAllowedArtworkUrl(URL url) {
++    if (url == null || !"https".equalsIgnoreCase(url.getProtocol())) {
++      return false;
++    }
++    String host = url.getHost();
++    if (!isAllowedHost(host)) {
++      return false;
++    }
++    try {
++      InetAddress[] addrs = InetAddress.getAllByName(host);
++      if (addrs == null || addrs.length == 0) {
++        return false;
++      }
++      for (InetAddress addr : addrs) {
++        if (addr.isLoopbackAddress()
++            || addr.isSiteLocalAddress()
++            || addr.isLinkLocalAddress()
++            || addr.isAnyLocalAddress()
++            || addr.isMulticastAddress()) {
++          return false;
++        }
++      }
++      return true;
++    } catch (Exception e) {
++      return false;
++    }
++  }
++
++  private static Bitmap decodeBoundedBitmap(byte[] bytes) {
++    BitmapFactory.Options bounds = new BitmapFactory.Options();
++    bounds.inJustDecodeBounds = true;
++    BitmapFactory.decodeByteArray(bytes, 0, bytes.length, bounds);
++
++    int width = bounds.outWidth;
++    int height = bounds.outHeight;
++    if (width <= 0 || height <= 0 || width > MAX_SOURCE_DIMENSION || height > MAX_SOURCE_DIMENSION) {
++      Log.w(TAG, "Rejected artwork with invalid/oversized dimensions: %dx%d", width, height);
++      return null;
++    }
++
++    int sampleSize = 1;
++    while ((width / sampleSize) > MAX_DECODED_WIDTH || (height / sampleSize) > MAX_DECODED_HEIGHT) {
++      sampleSize *= 2;
++    }
++
++    BitmapFactory.Options decodeOpts = new BitmapFactory.Options();
++    decodeOpts.inSampleSize = sampleSize;
++    decodeOpts.inPreferredConfig = Bitmap.Config.ARGB_8888;
++    return BitmapFactory.decodeByteArray(bytes, 0, bytes.length, decodeOpts);
++  }
++
+   @Override
+   public void downloadArtwork(String url, ArtworkLoader artworkLoader) {
+     Bitmap bitmap = null;
      HttpURLConnection conn = null;
      InputStream is = null;
      try {
 -      conn = (HttpURLConnection) new URL(url).openConnection();
 -      is = conn.getInputStream();
 -      bitmap = BitmapFactory.decodeStream(is);
-+      URL parsed = new URL(url);
-+      String protocol = parsed.getProtocol();
-+      if (!"https".equalsIgnoreCase(protocol) && !"http".equalsIgnoreCase(protocol)) {
-+        Log.w(TAG, "Rejected non-HTTP(S) artwork URL: %s", url);
-+        artworkLoader.onDownloadFinished(Pair.create(url, null));
-+        return;
-+      }
-+      conn = (HttpURLConnection) parsed.openConnection();
-+      conn.setConnectTimeout(CONNECT_TIMEOUT_MS);
-+      conn.setReadTimeout(READ_TIMEOUT_MS);
-+      conn.setInstanceFollowRedirects(true);
-+      int status = conn.getResponseCode();
-+      if (status >= 200 && status < 300) {
-+        is = conn.getInputStream();
-+        ByteArrayOutputStream out = new ByteArrayOutputStream();
-+        byte[] buf = new byte[8192];
-+        int n;
-+        int total = 0;
-+        while ((n = is.read(buf)) != -1) {
-+          total += n;
-+          if (total > MAX_ARTWORK_BYTES) {
-+            Log.w(TAG, "Artwork exceeds 4 MiB cap: %s", url);
-+            out = null;
-+            break;
-+          }
-+          out.write(buf, 0, n);
-+        }
-+        if (out != null && out.size() > 0) {
-+          byte[] bytes = out.toByteArray();
-+          bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.length);
-+        }
-+      }
-     } catch (IOException e) {
-       Log.e(TAG, "Could not download artwork %s", url, e);
-     } finally {
+-    } catch (IOException e) {
+-      Log.e(TAG, "Could not download artwork %s", url, e);
+-    } finally {
 -      try {
 -        if (conn != null) {
--          conn.disconnect();
--          conn = null;
--        }
++      URL currentUrl = new URL(url);
++      byte[] bytes = null;
++
++      for (int hop = 0; hop <= MAX_REDIRECTS; hop++) {
++        if (!isAllowedArtworkUrl(currentUrl)) {
++          Log.w(TAG, "Rejected disallowed artwork URL: %s", currentUrl.toString());
++          break;
++        }
++
++        conn = (HttpURLConnection) currentUrl.openConnection();
++        conn.setConnectTimeout(CONNECT_TIMEOUT_MS);
++        conn.setReadTimeout(READ_TIMEOUT_MS);
++        conn.setInstanceFollowRedirects(false);
++
++        int status = conn.getResponseCode();
++        if (status == HttpURLConnection.HTTP_MOVED_PERM
++            || status == HttpURLConnection.HTTP_MOVED_TEMP
++            || status == HttpURLConnection.HTTP_SEE_OTHER
++            || status == 307
++            || status == 308) {
++          String location = conn.getHeaderField("Location");
+           conn.disconnect();
+           conn = null;
++          if (location == null || location.isEmpty() || hop == MAX_REDIRECTS) {
++            break;
++          }
++          currentUrl = new URL(currentUrl, location);
++          continue;
+         }
 -        if (is != null) {
-+      if (is != null) {
-+        try {
-           is.close();
+-          is.close();
 -          is = null;
--        }
++
++        if (status >= 200 && status < 300) {
++          is = conn.getInputStream();
++          ByteArrayOutputStream out = new ByteArrayOutputStream();
++          byte[] buf = new byte[8192];
++          int n;
++          int total = 0;
++          while ((n = is.read(buf)) != -1) {
++            total += n;
++            if (total > MAX_ARTWORK_BYTES) {
++              Log.w(TAG, "Artwork exceeds 4 MiB cap: %s", url);
++              out = null;
++              break;
++            }
++            out.write(buf, 0, n);
++          }
++          if (out != null && out.size() > 0) {
++            bytes = out.toByteArray();
++          }
+         }
 -      } catch (Exception e) {
 -        Log.e(TAG, "Error closing connection for artwork", e);
++        break;
++      }
++
++      if (bytes != null) {
++        bitmap = decodeBoundedBitmap(bytes);
++      }
++    } catch (IOException | OutOfMemoryError e) {
++      Log.e(TAG, "Could not download/decode artwork %s", url, e);
++      bitmap = null;
++    } finally {
++      if (is != null) {
++        try {
++          is.close();
 +        } catch (IOException ignored) {}
 +      }
 +      if (conn != null) {
@@ -136,16 +256,42 @@ index 1ca56bae0ed..2ffe5ba469e 100644
        }
      }
  
-     bitmap = artworkLoader.cropTo16x9(bitmap);
+-    bitmap = artworkLoader.cropTo16x9(bitmap);
 -    Log.i(TAG, "Artwork downloaded %s.", url);
++    if (bitmap != null) {
++      try {
++        bitmap = artworkLoader.cropTo16x9(bitmap);
++      } catch (OutOfMemoryError e) {
++        Log.e(TAG, "OOM cropping artwork %s", url, e);
++        bitmap.recycle();
++        bitmap = null;
++      }
++    }
      artworkLoader.onDownloadFinished(Pair.create(url, bitmap));
    }
  }
 diff --git a/cobalt/android/apk/app/src/main/java/dev/cobalt/coat/BaseCobaltActivity.java b/cobalt/android/apk/app/src/main/java/dev/cobalt/coat/BaseCobaltActivity.java
-index 1f528f3a490..fdbed00acc8 100644
+index 1f528f3a490..65e7708432b 100644
 --- a/cobalt/android/apk/app/src/main/java/dev/cobalt/coat/BaseCobaltActivity.java
 +++ b/cobalt/android/apk/app/src/main/java/dev/cobalt/coat/BaseCobaltActivity.java
-@@ -100,13 +100,19 @@ public abstract class BaseCobaltActivity extends Activity {
+@@ -30,6 +30,7 @@ import dev.cobalt.util.Log;
+ import java.util.ArrayList;
+ import java.util.Arrays;
+ import java.util.List;
++import java.util.Locale;
+ import java.util.regex.Pattern;
+ 
+ /**
+@@ -42,6 +43,8 @@ public abstract class BaseCobaltActivity extends Activity {
+ 
+   // This key differs in naming format for legacy reasons
+   public static final String COMMAND_LINE_ARGS_KEY = "commandLineArgs";
++  private static final Pattern YT_VIDEO_ID_PATTERN = Pattern.compile("^[A-Za-z0-9_-]{11}$");
++  private static final Pattern SAFE_QUERY_VAL_PATTERN = Pattern.compile("^[A-Za-z0-9_.-]{1,128}$");
+ 
+   private static final Pattern URL_PARAM_PATTERN = Pattern.compile("^[a-zA-Z0-9_=]*$");
+ 
+@@ -100,13 +103,19 @@ public abstract class BaseCobaltActivity extends Activity {
  
    @Override
    protected void onStart() {
@@ -167,7 +313,7 @@ index 1f528f3a490..fdbed00acc8 100644
      super.onStop();
    }
  
-@@ -127,7 +133,8 @@ public abstract class BaseCobaltActivity extends Activity {
+@@ -127,7 +136,8 @@ public abstract class BaseCobaltActivity extends Activity {
  
    @Override
    public boolean onSearchRequested() {
@@ -177,7 +323,33 @@ index 1f528f3a490..fdbed00acc8 100644
    }
  
    /** Returns true if the argument list contains an arg starting with argName. */
-@@ -230,15 +237,48 @@ public abstract class BaseCobaltActivity extends Activity {
+@@ -148,11 +158,13 @@ public abstract class BaseCobaltActivity extends Activity {
+    */
+   protected String[] getArgs() {
+     String[] commandLineArgs = null;
++    Bundle intentExtras = null;
+     Intent intent = getIntent();
+-    if (!isReleaseBuild()) {
++    if (!isReleaseBuild() && intent != null) {
+       commandLineArgs = getCommandLineParamsFromIntent(intent, COMMAND_LINE_ARGS_KEY);
++      intentExtras = intent.getExtras();
+     }
+-    return constructArgs(commandLineArgs, getActivityMetaData(), intent.getExtras());
++    return constructArgs(commandLineArgs, getActivityMetaData(), intentExtras);
+   }
+ 
+   @VisibleForTesting
+@@ -199,6 +211,9 @@ public abstract class BaseCobaltActivity extends Activity {
+       }
+ 
+       for (int j = 0; j < urlParams.length; j++) {
++        if (urlParams[j] == null) {
++          continue;
++        }
+         // sanitize the input before append to the url.
+         String paramKeyValuePair = urlParams[j].toString();
+         if (URL_PARAM_PATTERN.matcher(paramKeyValuePair).matches()) {
+@@ -230,15 +245,95 @@ public abstract class BaseCobaltActivity extends Activity {
  
    @Override
    protected void onNewIntent(Intent intent) {
@@ -192,11 +364,45 @@ index 1f528f3a490..fdbed00acc8 100644
 +    if (intent != null && intent.getData() != null) {
 +      intent.setData(null);
 +    }
++  }
++
++  private static boolean isAllowedYouTubeHost(String host) {
++    if (host == null || host.isEmpty()) {
++      return false;
++    }
++    String lower = host.toLowerCase(Locale.US);
++    return "youtube.com".equals(lower)
++        || "www.youtube.com".equals(lower)
++        || "m.youtube.com".equals(lower)
++        || "music.youtube.com".equals(lower)
++        || "tv.youtube.com".equals(lower)
++        || "youtu.be".equals(lower);
++  }
++
++  private static String buildSafeWatchUrl(String videoId, Uri querySource) {
++    if (videoId == null || !YT_VIDEO_ID_PATTERN.matcher(videoId).matches()) {
++      return "";
++    }
++    Uri.Builder builder =
++        new Uri.Builder()
++            .scheme("https")
++            .authority("www.youtube.com")
++            .path("/watch")
++            .appendQueryParameter("v", videoId);
++    if (querySource != null) {
++      for (String allowedKey : new String[] {"t", "list", "index"}) {
++        String val = querySource.getQueryParameter(allowedKey);
++        if (val != null && SAFE_QUERY_VAL_PATTERN.matcher(val).matches()) {
++          builder.appendQueryParameter(allowedKey, val);
++        }
++      }
++    }
++    return builder.build().toString();
    }
  
    /**
 -   * Returns the URL from an Intent as a string. This may be overridden for additional processing.
-+   * Returns the URL from an Intent as a string, normalizing vnd.youtube: deep links.
++   * Returns a validated HTTPS YouTube URL from an Intent, normalizing vnd.youtube: deep links.
     */
    protected String getIntentUrlAsString(Intent intent) {
 +    if (intent == null) {
@@ -207,33 +413,54 @@ index 1f528f3a490..fdbed00acc8 100644
 +    if (intentUri == null) {
 +      return "";
 +    }
-+    if ("vnd.youtube".equalsIgnoreCase(intentUri.getScheme())) {
-+      String ssp = intentUri.getSchemeSpecificPart();
-+      if (ssp != null) {
-+        while (ssp.startsWith("/")) {
-+          ssp = ssp.substring(1);
-+        }
-+        if (!ssp.isEmpty()) {
-+          if (ssp.startsWith("watch?")) {
-+            return "https://www.youtube.com/" + ssp;
-+          }
-+          int q = ssp.indexOf('?');
-+          String videoId = (q >= 0) ? ssp.substring(0, q) : ssp;
-+          String extra = (q >= 0) ? "&" + ssp.substring(q + 1) : "";
-+          return "https://www.youtube.com/watch?v=" + videoId + extra;
-+        }
-+      }
++    String scheme = intentUri.getScheme();
++    if (scheme == null) {
 +      return "";
 +    }
-+    return intentUri.toString();
++    if ("vnd.youtube".equalsIgnoreCase(scheme)) {
++      String ssp = intentUri.getSchemeSpecificPart();
++      if (ssp == null) {
++        return "";
++      }
++      while (ssp.startsWith("/")) {
++        ssp = ssp.substring(1);
++      }
++      if (ssp.isEmpty()) {
++        return "";
++      }
++      if (ssp.startsWith("watch?")) {
++        Uri parsed = Uri.parse("https://www.youtube.com/" + ssp);
++        return buildSafeWatchUrl(parsed.getQueryParameter("v"), parsed);
++      }
++      int q = ssp.indexOf('?');
++      String videoId = (q >= 0) ? ssp.substring(0, q) : ssp;
++      Uri parsedQuery =
++          (q >= 0) ? Uri.parse("https://www.youtube.com/watch?" + ssp.substring(q + 1)) : null;
++      return buildSafeWatchUrl(videoId, parsedQuery);
++    }
++    if ("https".equalsIgnoreCase(scheme) || "http".equalsIgnoreCase(scheme)) {
++      if (!isAllowedYouTubeHost(intentUri.getHost())) {
++        return "";
++      }
++      return intentUri.buildUpon().scheme("https").build().toString();
++    }
++    return "";
    }
  
    /*
 diff --git a/cobalt/android/apk/app/src/main/java/dev/cobalt/coat/BaseStarboardBridge.java b/cobalt/android/apk/app/src/main/java/dev/cobalt/coat/BaseStarboardBridge.java
-index 3214b7b6f28..7a02b2f2ec2 100644
+index 3214b7b6f28..a52996e8135 100644
 --- a/cobalt/android/apk/app/src/main/java/dev/cobalt/coat/BaseStarboardBridge.java
 +++ b/cobalt/android/apk/app/src/main/java/dev/cobalt/coat/BaseStarboardBridge.java
-@@ -1035,146 +1035,79 @@ public class BaseStarboardBridge {
+@@ -21,7 +21,6 @@ import static dev.cobalt.util.Log.TAG;
+ import android.annotation.SuppressLint;
+ import android.app.Activity;
+ import android.app.ActivityManager;
+-import android.app.AlertDialog;
+ import android.app.ApplicationExitInfo;
+ import android.app.Service;
+ import android.app.PictureInPictureParams;
+@@ -1035,160 +1034,69 @@ public class BaseStarboardBridge {
      }
    }
  
@@ -402,24 +629,19 @@ index 3214b7b6f28..7a02b2f2ec2 100644
      return mAppContext.getPackageManager().hasSystemFeature(featureName);
    }
  
-   @CalledByNative
-   protected void showAlertDialog(String title, String message) {
-     Activity activity = mActivityHolder.get();
+-  @CalledByNative
+-  protected void showAlertDialog(String title, String message) {
+-    Activity activity = mActivityHolder.get();
 -    if (activity == null) return;
-+    if (activity == null || activity.isFinishing() || activity.isDestroyed()) {
-+      return;
-+    }
-     activity.runOnUiThread(() -> {
-+      if (activity.isFinishing() || activity.isDestroyed()) {
-+        return;
-+      }
-       new AlertDialog.Builder(activity)
-           .setTitle(title)
-           .setMessage(message)
-@@ -1183,12 +1116,6 @@ public class BaseStarboardBridge {
-     });
-   }
- 
+-    activity.runOnUiThread(() -> {
+-      new AlertDialog.Builder(activity)
+-          .setTitle(title)
+-          .setMessage(message)
+-          .setPositiveButton(android.R.string.ok, null)
+-          .show();
+-    });
+-  }
+-
 -  private static boolean isMultiple(float refreshRate, float fps, float tolerance) {
 -    float ratio = refreshRate / fps;
 -    float nearestInt = Math.round(ratio);
@@ -726,7 +948,7 @@ index f4389074540..ab7c9b93e8b 100644
      }
    }
 diff --git a/cobalt/android/apk/app/src/main/java/dev/cobalt/dial/DIALServer.java b/cobalt/android/apk/app/src/main/java/dev/cobalt/dial/DIALServer.java
-index 2f344214b7d..82b8a71671d 100644
+index 2f344214b7d..2c8c11fc70f 100644
 --- a/cobalt/android/apk/app/src/main/java/dev/cobalt/dial/DIALServer.java
 +++ b/cobalt/android/apk/app/src/main/java/dev/cobalt/dial/DIALServer.java
 @@ -1,17 +1,3 @@
@@ -747,7 +969,7 @@ index 2f344214b7d..82b8a71671d 100644
  package dev.cobalt.dial;
  
  import android.app.ActivityManager;
-@@ -23,22 +9,33 @@ import java.io.BufferedWriter;
+@@ -23,22 +9,42 @@ import java.io.BufferedWriter;
  import java.io.IOException;
  import java.io.InputStreamReader;
  import java.io.OutputStreamWriter;
@@ -761,8 +983,13 @@ index 2f344214b7d..82b8a71671d 100644
  import java.util.HashMap;
 +import java.util.Locale;
  import java.util.Map;
++import java.util.concurrent.ArrayBlockingQueue;
 +import java.util.concurrent.ExecutorService;
-+import java.util.concurrent.Executors;
++import java.util.concurrent.RejectedExecutionException;
++import java.util.concurrent.ThreadPoolExecutor;
++import java.util.concurrent.TimeUnit;
++import java.util.regex.Matcher;
++import java.util.regex.Pattern;
  
  public class DIALServer {
    private static final String TAG = "DIALServer";
@@ -770,10 +997,14 @@ index 2f344214b7d..82b8a71671d 100644
 +  private static final int CLIENT_SOCKET_TIMEOUT_MS = 5000;
 +  private static final int MAX_BODY_CHARS = 65536;
 +  private static final int MAX_HEADER_LINES = 64;
++  private static final int MAX_HEADER_LINE_CHARS = 4096;
 +  private static final int WORKER_THREADS = 4;
++  private static final int MAX_QUEUED_CONNECTIONS = 16;
    private static final String DIAL_PATH = "/apps/youtube";
 -  private static final String DIAL_XML_PATH = "/dd.xml"; 
 +  private static final String DIAL_XML_PATH = "/dd.xml";
++  private static final Pattern LOOPBACK_ORIGIN_PATTERN =
++      Pattern.compile("^http://(localhost|127\\.0\\.0\\.1):([0-9]{1,5})$");
 +
    private static DIALServer sInstance;
    private ServerSocket mServerSocket;
@@ -782,7 +1013,7 @@ index 2f344214b7d..82b8a71671d 100644
    private Context mContext;
    private volatile boolean mIsRunning = false;
    private volatile String mLastAdditionalData = "";
-@@ -52,60 +49,64 @@ public class DIALServer {
+@@ -52,87 +58,93 @@ public class DIALServer {
      return sInstance;
    }
  
@@ -802,7 +1033,14 @@ index 2f344214b7d..82b8a71671d 100644
 +      mServerSocket = new ServerSocket();
 +      mServerSocket.setReuseAddress(true);
 +      mServerSocket.bind(new InetSocketAddress(DIAL_PORT));
-+      mExecutor = Executors.newFixedThreadPool(WORKER_THREADS);
++      mExecutor =
++          new ThreadPoolExecutor(
++              WORKER_THREADS,
++              WORKER_THREADS,
++              0L,
++              TimeUnit.MILLISECONDS,
++              new ArrayBlockingQueue<>(MAX_QUEUED_CONNECTIONS),
++              new ThreadPoolExecutor.AbortPolicy());
        mIsRunning = true;
 -        mServerThread = new Thread(new ServerRunnable());
 -        mServerThread.setName("DIALServerThread");
@@ -871,7 +1109,9 @@ index 2f344214b7d..82b8a71671d 100644
    private String generateDeviceDescriptor(String additionalData, String state) {
      StringBuilder xml = new StringBuilder();
      xml.append("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
-@@ -114,21 +115,16 @@ public class DIALServer {
+-    xml.append("<service xmlns=\"urn:dial-multiscreen-org:schemas:dial\" dialVer=\"1.7\">\n");
++    xml.append("<service xmlns=\"urn:dial-multiscreen-org:schemas:dial\" dialVer=\"2.2\">\n");
+     xml.append("  <name>YouTube</name>\n");
      xml.append("  <options allowStop=\"true\"/>\n");
      xml.append("  <state>").append(state != null ? state : "stopped").append("</state>\n");
      xml.append("  <additionalData>");
@@ -893,7 +1133,12 @@ index 2f344214b7d..82b8a71671d 100644
    private String generateDdXml() {
      String friendlyName = getFriendlyName(mContext);
      String udn = getDialUdn(mContext);
-@@ -141,8 +137,8 @@ public class DIALServer {
+-    return "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
++    return "<?xml version=\"1.0\"?>\n"
+         + "<root xmlns=\"urn:schemas-upnp-org:device-1-0\" xmlns:r=\"urn:restful-tv-org:schemas:upnp-dd\">\n"
+         + "<specVersion>\n"
+         + "<major>1</major>\n"
+@@ -141,56 +153,59 @@ public class DIALServer {
          + "<device>\n"
          + "<deviceType>urn:schemas-upnp-org:device:tvdevice:1</deviceType>\n"
          + "<friendlyName>" + escapeXml(friendlyName) + "</friendlyName>\n"
@@ -904,7 +1149,12 @@ index 2f344214b7d..82b8a71671d 100644
          + "<UDN>uuid:" + udn + "</UDN>\n"
          + "</device>\n"
          + "</root>\n";
-@@ -154,9 +150,9 @@ public class DIALServer {
+   }
+ 
+-  public static String getFriendlyName(Context context) {
++  private static String getFriendlyName(Context context) {
+     String deviceName = null;
+     if (context != null) {
        deviceName = Settings.Global.getString(context.getContentResolver(), "device_name");
      }
      if (deviceName == null || deviceName.isEmpty()) {
@@ -916,7 +1166,10 @@ index 2f344214b7d..82b8a71671d 100644
    }
  
    public static String getDialUdn(Context context) {
-@@ -165,21 +161,22 @@ public class DIALServer {
+-    return generateDialUuid(getPlatformUuidSeed(context));
++    String platformUuid = getPlatformUuidSeed(context);
++    return generateDialUuid(platformUuid);
+   }
  
    private static String getPlatformUuidSeed(Context context) {
      if (context == null) {
@@ -944,7 +1197,14 @@ index 2f344214b7d..82b8a71671d 100644
      try {
        MessageDigest digest = MessageDigest.getInstance("SHA-1");
        digest.update(secret.getBytes(StandardCharsets.UTF_8));
-@@ -191,6 +188,7 @@ public class DIALServer {
+-      digest.update(platformUuid.getBytes(StandardCharsets.UTF_8));
++      digest.update((platformUuid != null ? platformUuid : "").getBytes(StandardCharsets.UTF_8));
+       byte[] mdValue = digest.digest();
+ 
+-      for (int i = 0; i < mdValue.length / 2; ++i) {
+-        mdValue[i] ^= mdValue[i + mdValue.length / 2];
++      if (mdValue.length < 10) {
++        throw new IllegalStateException("SHA-1 digest too short");
        }
  
        return String.format(
@@ -952,7 +1212,7 @@ index 2f344214b7d..82b8a71671d 100644
            "%02x%02x%02x%02x-%02x%02x-%02x%02x%02x%02x",
            mdValue[0] & 0xff,
            mdValue[1] & 0xff,
-@@ -204,14 +202,10 @@ public class DIALServer {
+@@ -204,14 +219,10 @@ public class DIALServer {
            mdValue[9] & 0xff);
      } catch (Exception e) {
        Log.w(TAG, "Failed to generate DIAL UUID: " + e.getMessage());
@@ -968,7 +1228,7 @@ index 2f344214b7d..82b8a71671d 100644
    private String getYouTubeAppState() {
      if (mContext == null) {
        return "stopped";
-@@ -221,25 +215,21 @@ public class DIALServer {
+@@ -221,25 +232,21 @@ public class DIALServer {
        if (appPackageName == null || appPackageName.isEmpty()) {
          return "stopped";
        }
@@ -1002,7 +1262,7 @@ index 2f344214b7d..82b8a71671d 100644
        if (processes != null) {
          for (ActivityManager.RunningAppProcessInfo proc : processes) {
            if (proc.pkgList != null) {
-@@ -252,65 +242,96 @@ public class DIALServer {
+@@ -252,128 +259,241 @@ public class DIALServer {
          }
        }
      } catch (Exception e) {
@@ -1044,32 +1304,64 @@ index 2f344214b7d..82b8a71671d 100644
 -   */
    private static String escapeXml(String input) {
 -    return input.replace("&", "&amp;")
+-        .replace("<", "&lt;")
+-        .replace(">", "&gt;")
+-        .replace("\"", "&quot;")
+-        .replace("'", "&apos;");
 +    if (input == null) {
 +      return "";
 +    }
-+    return input
-+        .replace("&", "&amp;")
-         .replace("<", "&lt;")
-         .replace(">", "&gt;")
-         .replace("\"", "&quot;")
-         .replace("'", "&apos;");
++    StringBuilder sb = new StringBuilder(input.length());
++    for (int i = 0; i < input.length(); i++) {
++      char ch = input.charAt(i);
++      if ((ch < 0x20 && ch != '\t' && ch != '\n' && ch != '\r')
++          || ch == 0x7F
++          || ch == 0xFFFE
++          || ch == 0xFFFF) {
++        continue;
++      }
++      switch (ch) {
++        case '&':
++          sb.append("&amp;");
++          break;
++        case '<':
++          sb.append("&lt;");
++          break;
++        case '>':
++          sb.append("&gt;");
++          break;
++        case '"':
++          sb.append("&quot;");
++          break;
++        case '\'':
++          sb.append("&apos;");
++          break;
++        default:
++          sb.append(ch);
++          break;
++      }
++    }
++    return sb.toString();
    }
  
 -  /**
 -   * Checks if the request is from the local device.
 -   */
-   private static boolean isLocalRequest(Socket clientSocket) {
+-  private static boolean isLocalRequest(Socket clientSocket) {
 -    String remoteAddress = clientSocket.getInetAddress().getHostAddress();
 -    android.util.Log.v(TAG, "Checking if request is local - remoteAddress=" + remoteAddress);
 -    // Check if the client is from localhost or loopback
 -    if ("127.0.0.1".equals(remoteAddress) || "::1".equals(remoteAddress)) {
-+    InetAddress addr = clientSocket.getInetAddress();
++  static boolean isLocalAddress(InetAddress addr) {
 +    if (addr == null) {
 +      return false;
 +    }
 +    if (addr.isLoopbackAddress() || addr.isSiteLocalAddress() || addr.isLinkLocalAddress()) {
-+      return true;
-+    }
+       return true;
+     }
+-    // Check for private IP address ranges
+-    if (remoteAddress.startsWith("192.168.") || remoteAddress.startsWith("10.") ||
+-        remoteAddress.startsWith("172.")) {
 +    String host = addr.getHostAddress();
 +    if (host == null) {
 +      return false;
@@ -1080,12 +1372,9 @@ index 2f344214b7d..82b8a71671d 100644
 +    if ("127.0.0.1".equals(host) || "::1".equals(host)) {
        return true;
      }
--    // Check for private IP address ranges
--    if (remoteAddress.startsWith("192.168.") || remoteAddress.startsWith("10.") ||
--        remoteAddress.startsWith("172.")) {
 +    if (host.startsWith("10.") || host.startsWith("192.168.")) {
-       return true;
-     }
++      return true;
++    }
 +    if (host.startsWith("172.")) {
 +      String[] octets = host.split("\\.");
 +      if (octets.length == 4) {
@@ -1103,18 +1392,74 @@ index 2f344214b7d..82b8a71671d 100644
 -  /**
 -   * Parses HTTP request line and body.
 -   */
++  private static boolean isLocalRequest(Socket clientSocket) {
++    return clientSocket != null && isLocalAddress(clientSocket.getInetAddress());
++  }
++
++  private static boolean isLoopbackRequest(Socket clientSocket) {
++    if (clientSocket == null) {
++      return false;
++    }
++    InetAddress addr = clientSocket.getInetAddress();
++    if (addr == null) {
++      return false;
++    }
++    if (addr.isLoopbackAddress()) {
++      return true;
++    }
++    String host = addr.getHostAddress();
++    if (host != null && host.startsWith("::ffff:")) {
++      host = host.substring(7);
++    }
++    return "127.0.0.1".equals(host) || "::1".equals(host);
++  }
++
 +  private static String allowedCorsOrigin(String requestOrigin) {
-+    if (requestOrigin == null || requestOrigin.isEmpty()) {
++    if (requestOrigin == null || requestOrigin.isEmpty() || requestOrigin.length() > 128) {
 +      return null;
 +    }
 +    String lower = requestOrigin.toLowerCase(Locale.US);
-+    if ("https://www.youtube.com".equals(lower)
-+        || "https://youtube.com".equals(lower)
-+        || lower.startsWith("http://localhost:")
-+        || lower.startsWith("http://127.0.0.1:")) {
-+      return requestOrigin;
++    if ("https://www.youtube.com".equals(lower) || "https://youtube.com".equals(lower)) {
++      return lower;
++    }
++    Matcher m = LOOPBACK_ORIGIN_PATTERN.matcher(lower);
++    if (m.matches()) {
++      try {
++        int port = Integer.parseInt(m.group(2));
++        if (port >= 1 && port <= 65535) {
++          return lower;
++        }
++      } catch (NumberFormatException ignored) {
++        return null;
++      }
 +    }
 +    return null;
++  }
++
++  private static String readLineBounded(BufferedReader reader, int maxChars) throws IOException {
++    StringBuilder sb = new StringBuilder(128);
++    int ch;
++    while ((ch = reader.read()) != -1) {
++      if (ch == '\n') {
++        int len = sb.length();
++        if (len > 0 && sb.charAt(len - 1) == '\r') {
++          sb.setLength(len - 1);
++        }
++        return sb.toString();
++      }
++      if (sb.length() >= maxChars) {
++        throw new IOException("HTTP line exceeds limit");
++      }
++      sb.append((char) ch);
++    }
++    if (sb.length() == 0) {
++      return null;
++    }
++    int len = sb.length();
++    if (sb.charAt(len - 1) == '\r') {
++      sb.setLength(len - 1);
++    }
++    return sb.toString();
 +  }
 +
    private static class HttpRequest {
@@ -1125,7 +1470,12 @@ index 2f344214b7d..82b8a71671d 100644
      Map<String, String> params = new HashMap<>();
      int contentLength = 0;
  
-@@ -321,59 +342,60 @@ public class DIALServer {
+     static HttpRequest parse(BufferedReader reader) throws IOException {
+       HttpRequest request = new HttpRequest();
+-      String line = reader.readLine();
++
++      String line = readLineBounded(reader, MAX_HEADER_LINE_CHARS);
+       if (line == null || line.isEmpty()) {
          return null;
        }
  
@@ -1168,9 +1518,10 @@ index 2f344214b7d..82b8a71671d 100644
        request.path = rawPath;
  
 -      // Parse headers
-+      int headerCount = 0;
-       while ((line = reader.readLine()) != null && !line.isEmpty()) {
+-      while ((line = reader.readLine()) != null && !line.isEmpty()) {
 -        if (line.toLowerCase().startsWith("content-length:")) {
++      int headerCount = 0;
++      while ((line = readLineBounded(reader, MAX_HEADER_LINE_CHARS)) != null && !line.isEmpty()) {
 +        if (++headerCount > MAX_HEADER_LINES) {
 +          return null;
 +        }
@@ -1212,7 +1563,7 @@ index 2f344214b7d..82b8a71671d 100644
          }
        }
  
-@@ -384,14 +406,14 @@ public class DIALServer {
+@@ -384,14 +504,14 @@ public class DIALServer {
        if (body == null || body.isEmpty()) {
          return;
        }
@@ -1230,7 +1581,7 @@ index 2f344214b7d..82b8a71671d 100644
              params.put(key, value);
            }
          }
-@@ -401,9 +423,6 @@ public class DIALServer {
+@@ -401,9 +521,6 @@ public class DIALServer {
      }
    }
  
@@ -1240,7 +1591,7 @@ index 2f344214b7d..82b8a71671d 100644
    private class ServerRunnable implements Runnable {
      @Override
      public void run() {
-@@ -414,24 +433,27 @@ public class DIALServer {
+@@ -414,24 +531,31 @@ public class DIALServer {
              clientSocket.close();
              break;
            }
@@ -1253,7 +1604,11 @@ index 2f344214b7d..82b8a71671d 100644
 +          }
 +          ExecutorService exec = mExecutor;
 +          if (exec != null && !exec.isShutdown()) {
-+            exec.execute(new ConnectionHandler(clientSocket));
++            try {
++              exec.execute(new ConnectionHandler(clientSocket));
++            } catch (RejectedExecutionException rejected) {
++              clientSocket.close();
++            }
 +          } else {
 +            clientSocket.close();
 +          }
@@ -1277,7 +1632,7 @@ index 2f344214b7d..82b8a71671d 100644
  
      ConnectionHandler(Socket socket) {
        mClientSocket = socket;
-@@ -440,141 +462,113 @@ public class DIALServer {
+@@ -440,141 +564,118 @@ public class DIALServer {
      @Override
      public void run() {
        try {
@@ -1376,14 +1731,22 @@ index 2f344214b7d..82b8a71671d 100644
 -        Log.w(TAG, "Rejecting request from non-local address: " +
 -            mClientSocket.getInetAddress().getHostAddress());
 -        sendResponse(writer, 403, "Forbidden", "");
--        return;
--      }
--
++      if (request.origin != null
++          && !request.origin.isEmpty()
++          && allowedCorsOrigin(request.origin) == null) {
++        sendResponse(writer, 403, "Forbidden", "", null);
+         return;
+       }
+ 
 -      // Check for yumi parameter (indicates YouTube origin)
 +      String state = getYouTubeAppState();
        if (request.params.containsKey("yumi")) {
 -        // This is from YouTube itself - convert all params to XML format as additionalData
 -        Log.i(TAG, "Received YouTube launch request with yumi parameter");
++        if (!isLoopbackRequest(mClientSocket)) {
++          sendResponse(writer, 403, "Forbidden", "", null);
++          return;
++        }
          String additionalDataXml = buildAdditionalDataXml(request.params);
 -        mLastAdditionalData = additionalDataXml; // Store for future GET requests
 -        String state = getYouTubeAppState();
@@ -1407,84 +1770,197 @@ index 2f344214b7d..82b8a71671d 100644
 -
 -        // Log params for debugging - app can be launched externally if needed
 -        Log.i(TAG, "Client launch params available: " + urlParams);
-+        sendResponse(writer, 200, "OK", generateDeviceDescriptor(null, state), request.origin);
-+      }
-+    }
- 
+-
 -        String state = getYouTubeAppState();
 -        String response = generateDeviceDescriptor(null, state);
 -        sendResponse(writer, 200, "OK", response);
-+    private void sendOptionsResponse(BufferedWriter writer, String requestOrigin)
-+        throws IOException {
-+      String corsOrigin = allowedCorsOrigin(requestOrigin);
-+      StringBuilder response = new StringBuilder();
-+      response.append("HTTP/1.1 204 No Content\r\n");
-+      if (corsOrigin != null) {
-+        response.append("Access-Control-Allow-Origin: ").append(corsOrigin).append("\r\n");
-+        response.append("Access-Control-Allow-Methods: GET, POST, OPTIONS\r\n");
++        sendResponse(writer, 200, "OK", generateDeviceDescriptor(null, state), request.origin);
        }
-+      response.append("Content-Length: 0\r\n");
-+      response.append("Connection: close\r\n\r\n");
-+      writer.write(response.toString());
      }
  
 -    private void sendResponse(BufferedWriter writer, int statusCode, String statusMessage,
 -        String responseBody) throws IOException {
-+    private void sendResponse(
-+        BufferedWriter writer,
-+        int statusCode,
-+        String statusMessage,
-+        String responseBody,
-+        String requestOrigin)
+-      byte[] responseBytes = responseBody.getBytes(StandardCharsets.UTF_8);
+-      String localIp = mClientSocket.getLocalAddress().getHostAddress();
++    private void sendOptionsResponse(BufferedWriter writer, String requestOrigin)
 +        throws IOException {
-       byte[] responseBytes = responseBody.getBytes(StandardCharsets.UTF_8);
-       String localIp = mClientSocket.getLocalAddress().getHostAddress();
 +      String corsOrigin = allowedCorsOrigin(requestOrigin);
        StringBuilder response = new StringBuilder();
-       response.append("HTTP/1.1 ").append(statusCode).append(" ").append(statusMessage).append("\r\n");
-       response.append("Content-Type: application/xml; charset=utf-8\r\n");
+-      response.append("HTTP/1.1 ").append(statusCode).append(" ").append(statusMessage).append("\r\n");
+-      response.append("Content-Type: application/xml; charset=utf-8\r\n");
 -      response.append("APPLICATION-URL: http://").append(localIp).append(":").append(DIAL_PORT)
-+      response
-+          .append("APPLICATION-URL: http://")
-+          .append(localIp)
-+          .append(":")
-+          .append(DIAL_PORT)
-           .append("/apps/\r\n");
+-          .append("/apps/\r\n");
 -      response.append("Access-Control-Allow-Origin: *\r\n");
-+      if (corsOrigin != null) {
-+        response.append("Access-Control-Allow-Origin: ").append(corsOrigin).append("\r\n");
-+      }
-       response.append("Content-Length: ").append(responseBytes.length).append("\r\n");
+-      response.append("Content-Length: ").append(responseBytes.length).append("\r\n");
 -      response.append("Connection: close\r\n");
 -      response.append("\r\n");
-+      response.append("Connection: close\r\n\r\n");
-       response.append(responseBody);
+-      response.append(responseBody);
 -
++      response.append("HTTP/1.1 204 No Content\r\n");
++      if (corsOrigin != null) {
++        response.append("Access-Control-Allow-Origin: ").append(corsOrigin).append("\r\n");
++        response.append("Access-Control-Allow-Methods: GET, POST, OPTIONS\r\n");
++      }
++      response.append("Content-Length: 0\r\n");
++      response.append("Connection: close\r\n\r\n");
        writer.write(response.toString());
 -      writer.flush();
      }
  
      private void sendRedirect(BufferedWriter writer, String location) throws IOException {
--      StringBuilder response = new StringBuilder();
+       StringBuilder response = new StringBuilder();
 -      response.append("HTTP/1.1 302 Found\r\n");
--      response.append("Location: ").append(location).append("\r\n");
--      response.append("Content-Length: 0\r\n");
--      response.append("Connection: close\r\n");
--      response.append("\r\n");
--      writer.write(response.toString());
++      response.append("HTTP/1.1 301 Moved Permanently\r\n");
+       response.append("Location: ").append(location).append("\r\n");
+       response.append("Content-Length: 0\r\n");
++      response.append("Connection: close\r\n\r\n");
++      writer.write(response.toString());
++    }
++
++    private void sendResponse(
++        BufferedWriter writer, int statusCode, String statusText, String body, String requestOrigin)
++        throws IOException {
++      byte[] bodyBytes = body.getBytes(StandardCharsets.UTF_8);
++      String corsOrigin = allowedCorsOrigin(requestOrigin);
++      StringBuilder response = new StringBuilder();
++      response.append("HTTP/1.1 ").append(statusCode).append(" ").append(statusText).append("\r\n");
++      response.append("Content-Type: application/xml; charset=utf-8\r\n");
++      response.append("Content-Length: ").append(bodyBytes.length).append("\r\n");
++      response.append("Application-URL: http://localhost:8012/apps/\r\n");
++      if (corsOrigin != null) {
++        response.append("Access-Control-Allow-Origin: ").append(corsOrigin).append("\r\n");
++      }
+       response.append("Connection: close\r\n");
+       response.append("\r\n");
++      response.append(body);
++
+       writer.write(response.toString());
 -      writer.flush();
-+      writer.write(
-+          "HTTP/1.1 302 Found\r\nLocation: "
-+              + location
-+              + "\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
      }
    }
  }
 diff --git a/cobalt/android/apk/app/src/main/java/dev/cobalt/dial/DiscoveryServer.java b/cobalt/android/apk/app/src/main/java/dev/cobalt/dial/DiscoveryServer.java
-index f9668304643..53b4919bb6a 100644
+index f9668304643..834f5ed9133 100644
 --- a/cobalt/android/apk/app/src/main/java/dev/cobalt/dial/DiscoveryServer.java
 +++ b/cobalt/android/apk/app/src/main/java/dev/cobalt/dial/DiscoveryServer.java
-@@ -127,7 +127,7 @@ public class DiscoveryServer {
+@@ -1,17 +1,3 @@
+-// Copyright 2026 Reis Can (reisxd). All Rights Reserved.
+-//
+-// Licensed under the Apache License, Version 2.0 (the "License");
+-// you may not use this file except in compliance with the License.
+-// You may obtain a copy of the License at
+-//
+-//     http://www.apache.org/licenses/LICENSE-2.0
+-//
+-// Unless required by applicable law or agreed to in writing, software
+-// distributed under the License is distributed on an "AS IS" BASIS,
+-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+-// See the License for the specific language governing permissions and
+-// limitations under the License.
+-
+ package dev.cobalt.dial;
+ 
+ import android.content.Context;
+@@ -23,17 +9,21 @@ import java.net.MulticastSocket;
+ import java.net.NetworkInterface;
+ import java.nio.charset.StandardCharsets;
+ import java.util.Enumeration;
++import java.util.Locale;
+ 
+ /**
+  * UDP/SSDP discovery server for DIAL protocol.
+- * Responds to M-SEARCH requests with a dd.xml location.
++ * Responds only to local-network M-SEARCH requests with allowlisted ST values.
+  */
+ public class DiscoveryServer {
+   private static final String TAG = "DiscoveryServer";
+   private static final String SSDP_MULTICAST_ADDRESS = "239.255.255.250";
+   private static final int SSDP_PORT = 1900;
+   private static final int SOCKET_TIMEOUT_MS = 1000;
++  private static final int MAX_ST_LEN = 128;
+   private static final String DIAL_SERVICE_TYPE = "urn:dial-multiscreen-org:service:dial:1";
++  private static final String SSDP_ALL = "ssdp:all";
++  private static final String UPNP_ROOTDEVICE = "upnp:rootdevice";
+ 
+   private static DiscoveryServer sInstance;
+   private MulticastSocket mSocket;
+@@ -51,7 +41,6 @@ public class DiscoveryServer {
+ 
+   public synchronized void start(Context context) throws IOException {
+     if (mIsRunning) {
+-      Log.w(TAG, "Discovery server is already running");
+       return;
+     }
+ 
+@@ -63,14 +52,14 @@ public class DiscoveryServer {
+ 
+       mIsRunning = true;
+       mListenerThread = new Thread(new DiscoveryListener(DIALServer.getDialUdn(context)));
+-      mListenerThread.setName("DiscoveryServerThread");
++      mListenerThread.setName("AstryxDiscoveryServer");
++      mListenerThread.setDaemon(true);
+       mListenerThread.start();
+-
+-      Log.i(TAG, "Discovery server started, listening on " + SSDP_MULTICAST_ADDRESS + ":" + SSDP_PORT);
+     } catch (IOException e) {
+       Log.e(TAG, "Failed to start discovery server: " + e.getMessage());
+       if (mSocket != null) {
+         mSocket.close();
++        mSocket = null;
+       }
+       throw e;
+     }
+@@ -80,15 +69,16 @@ public class DiscoveryServer {
+     mIsRunning = false;
+     if (mSocket != null) {
+       mSocket.close();
++      mSocket = null;
+     }
+     if (mListenerThread != null) {
+       try {
+-        mListenerThread.join(2000);
++        mListenerThread.join(1500);
+       } catch (InterruptedException e) {
+-        Log.w(TAG, "Interrupted waiting for listener thread: " + e.getMessage());
++        Thread.currentThread().interrupt();
+       }
++      mListenerThread = null;
+     }
+-    Log.i(TAG, "Discovery server stopped");
+   }
+ 
+   public synchronized boolean isRunning() {
+@@ -98,7 +88,7 @@ public class DiscoveryServer {
+   private static String getLocalIpAddress() {
+     try {
+       Enumeration<NetworkInterface> interfaces = NetworkInterface.getNetworkInterfaces();
+-      while (interfaces.hasMoreElements()) {
++      while (interfaces != null && interfaces.hasMoreElements()) {
+         NetworkInterface iface = interfaces.nextElement();
+         if (iface.isLoopback() || !iface.isUp()) {
+           continue;
+@@ -107,7 +97,7 @@ public class DiscoveryServer {
+         while (addresses.hasMoreElements()) {
+           InetAddress addr = addresses.nextElement();
+           String hostAddress = addr.getHostAddress();
+-          if (hostAddress.contains(".") && !hostAddress.contains(":")) {
++          if (hostAddress != null && hostAddress.contains(".") && !hostAddress.contains(":")) {
+             return hostAddress;
+           }
+         }
+@@ -118,8 +108,9 @@ public class DiscoveryServer {
+     return "127.0.0.1";
+   }
+ 
+-  private static String generateMSearchResponse(String localIp, String udn, String st) {
+-    String responseSt = (st == null || st.isEmpty()) ? DIAL_SERVICE_TYPE : st;
++  private static String generateMSearchResponse(String localIp, String udn, String allowedSt) {
++    String responseSt =
++        (allowedSt == null || allowedSt.isEmpty()) ? DIAL_SERVICE_TYPE : allowedSt;
+     StringBuilder response = new StringBuilder();
+     response.append("HTTP/1.1 200 OK\r\n");
+     response.append("LOCATION: http://").append(localIp).append(":8012/dd.xml\r\n");
+@@ -127,28 +118,56 @@ public class DiscoveryServer {
      response.append("EXT:\r\n");
      response.append("BOOTID.UPNP.ORG: 1\r\n");
      response.append("CONFIGID.UPNP.ORG: 14650996\r\n");
@@ -1493,7 +1969,42 @@ index f9668304643..53b4919bb6a 100644
      response.append("ST: ").append(responseSt).append("\r\n");
      response.append("USN: uuid:").append(udn).append("::").append(responseSt).append("\r\n");
      response.append("\r\n");
-@@ -146,9 +146,19 @@ public class DiscoveryServer {
+     return response.toString();
+   }
+ 
+-  private static String extractStHeader(String request) {
+-    String[] lines = request.split("\\r?\\n");
+-    for (String line : lines) {
+-      String lower = line.toLowerCase();
++  /**
++   * Extracts and strictly allowlists the SSDP ST header value.
++   * Returns one of the three fixed targets or null if the request should be ignored.
++   */
++  private static String extractAllowedStHeader(String request) {
++    String[] lines = request.split("[\\r\\n]+");
++    for (int i = 0; i < lines.length && i < 32; i++) {
++      String line = lines[i];
++      if (line.length() > MAX_ST_LEN + 8) {
++        continue;
++      }
++      String lower = line.toLowerCase(Locale.US);
+       if (lower.startsWith("st:")) {
+-        return line.substring(3).trim();
++        String st = lower.substring(3).trim();
++        if (DIAL_SERVICE_TYPE.equals(st)) {
++          return DIAL_SERVICE_TYPE;
++        }
++        if (SSDP_ALL.equals(st)) {
++          return SSDP_ALL;
++        }
++        if (UPNP_ROOTDEVICE.equals(st)) {
++          return UPNP_ROOTDEVICE;
++        }
++        return null;
+       }
+     }
+-    return "";
++    return null;
    }
  
    private class DiscoveryListener implements Runnable {
@@ -1514,15 +2025,56 @@ index f9668304643..53b4919bb6a 100644
      DiscoveryListener(String udn) {
        mUdn = udn;
      }
-@@ -175,7 +185,7 @@ public class DiscoveryServer {
-                 || requestLower.contains("ssdp:all")
-                 || requestLower.contains("upnp:rootdevice")) {
-               String requestedSt = extractStHeader(request);
+@@ -166,24 +185,25 @@ public class DiscoveryServer {
+             continue;
+           }
+ 
+-          String request = new String(packet.getData(), 0, packet.getLength(), StandardCharsets.UTF_8);
+-          Log.d(TAG, "Received discovery request:\n" + request);
++          if (!DIALServer.isLocalAddress(packet.getAddress())) {
++            continue;
++          }
++
++          String request =
++              new String(packet.getData(), 0, packet.getLength(), StandardCharsets.UTF_8);
+ 
+-          if (request.startsWith("M-SEARCH")) {
+-            String requestLower = request.toLowerCase();
+-            if (requestLower.contains(DIAL_SERVICE_TYPE.toLowerCase())
+-                || requestLower.contains("ssdp:all")
+-                || requestLower.contains("upnp:rootdevice")) {
+-              String requestedSt = extractStHeader(request);
 -              String response = generateMSearchResponse(mLocalIp, mUdn, requestedSt);
-+              String response = generateMSearchResponse(getCurrentLocalIp(), mUdn, requestedSt);
++          if (request.startsWith("M-SEARCH ")) {
++            String allowedSt = extractAllowedStHeader(request);
++            if (allowedSt != null) {
++              String response = generateMSearchResponse(getCurrentLocalIp(), mUdn, allowedSt);
                byte[] responseBytes = response.getBytes(StandardCharsets.UTF_8);
-               DatagramPacket responsePacket = new DatagramPacket(
-                   responseBytes,
+-              DatagramPacket responsePacket = new DatagramPacket(
+-                  responseBytes,
+-                  responseBytes.length,
+-                  packet.getAddress(),
+-                  packet.getPort());
++              DatagramPacket responsePacket =
++                  new DatagramPacket(
++                      responseBytes,
++                      responseBytes.length,
++                      packet.getAddress(),
++                      packet.getPort());
+               mSocket.send(responsePacket);
+-              Log.i(TAG, "Sent M-SEARCH response to " + packet.getAddress() + ":" + packet.getPort());
+             }
+           }
+         } catch (IOException e) {
+@@ -192,8 +212,6 @@ public class DiscoveryServer {
+           }
+         }
+       }
+-
+-      Log.d(TAG, "Discovery listener thread exiting");
+     }
+   }
+ }
 diff --git a/cobalt/browser/BUILD.gn b/cobalt/browser/BUILD.gn
 index d7d1c3b5b65..6ebf7f49a27 100644
 --- a/cobalt/browser/BUILD.gn
@@ -1585,7 +2137,7 @@ index 4a9be9e2332..3fa056f22a7 100644
  
  }  // namespace cobalt
 diff --git a/cobalt/browser/cobalt_content_browser_client.cc b/cobalt/browser/cobalt_content_browser_client.cc
-index 11e58027801..ab040187862 100644
+index 11e58027801..904755be2f1 100644
 --- a/cobalt/browser/cobalt_content_browser_client.cc
 +++ b/cobalt/browser/cobalt_content_browser_client.cc
 @@ -328,10 +328,9 @@ void CobaltContentBrowserClient::CreateThrottlesForNavigation(
@@ -1619,7 +2171,7 @@ index 11e58027801..ab040187862 100644
    constexpr uint32_t kMinHttpCacheBytes = 1 * 1024 * 1024;
  
    if (total_dir_budget_bytes <= kNonHttpReserveBytes + kMinHttpCacheBytes) {
-@@ -859,10 +857,10 @@ void CobaltContentBrowserClient::SetUserAgentCrashAnnotation() {
+@@ -859,12 +857,22 @@ void CobaltContentBrowserClient::SetUserAgentCrashAnnotation() {
  #endif  // !BUILDFLAG(IS_ANDROIDTV)
  
  std::string CobaltContentBrowserClient::GetUserAgentOverride() {
@@ -1627,13 +2179,27 @@ index 11e58027801..ab040187862 100644
 -  const auto it = settings.find("user_agent_override");
 -  if (it != settings.end()) {
 -    if (const auto* ua_override = std::get_if<std::string>(&it->second);
+-        ua_override != nullptr && !ua_override->empty()) {
+-      return *ua_override;
 +  const auto setting =
 +      GlobalFeatures::GetInstance()->GetSetting("user_agent_override");
 +  if (setting.has_value()) {
 +    if (const auto* ua_override = std::get_if<std::string>(&*setting);
-         ua_override != nullptr && !ua_override->empty()) {
-       return *ua_override;
++        ua_override != nullptr && !ua_override->empty() &&
++        ua_override->size() <= 512) {
++      bool valid = true;
++      for (unsigned char c : *ua_override) {
++        if (c < 0x20 || c > 0x7E) {
++          valid = false;
++          break;
++        }
++      }
++      if (valid) {
++        return *ua_override;
++      }
      }
+   }
+   return std::string();
 diff --git a/cobalt/browser/constants/cobalt_pref_names.h b/cobalt/browser/constants/cobalt_pref_names.h
 index 678c94ef63e..52aedea810f 100644
 --- a/cobalt/browser/constants/cobalt_pref_names.h
@@ -1649,7 +2215,7 @@ index 678c94ef63e..52aedea810f 100644
  
  #endif  // COBALT_BROWSER_CONSTANTS_COBALT_PREF_NAMES_H_
 diff --git a/cobalt/browser/global_features.cc b/cobalt/browser/global_features.cc
-index 2b4cadbbee3..a3f6e988816 100644
+index 2b4cadbbee3..a88ee91fcbb 100644
 --- a/cobalt/browser/global_features.cc
 +++ b/cobalt/browser/global_features.cc
 @@ -23,6 +23,7 @@
@@ -1660,8 +2226,25 @@ index 2b4cadbbee3..a3f6e988816 100644
  #include "base/threading/hang_watcher.h"
  #include "base/time/time.h"
  #include "cobalt/browser/constants/cobalt_experiment_names.h"
-@@ -42,10 +43,21 @@
+@@ -40,12 +41,41 @@
+ #include "third_party/abseil-cpp/absl/container/flat_hash_map.h"
+ 
  namespace cobalt {
++namespace {
++
++bool IsValidPersistedUserAgent(std::string_view ua) {
++  if (ua.empty() || ua.size() > 512) {
++    return false;
++  }
++  for (unsigned char c : ua) {
++    if (c < 0x20 || c > 0x7E) {
++      return false;
++    }
++  }
++  return true;
++}
++
++}  // namespace
  
  GlobalFeatures::GlobalFeatures() {
 +  if (base::SequencedTaskRunner::HasCurrentDefault()) {
@@ -1674,32 +2257,42 @@ index 2b4cadbbee3..a3f6e988816 100644
 +  if (experiment_config_) {
 +    const std::string saved_ua =
 +        experiment_config_->GetString(kUserAgentOverride);
-+    if (!saved_ua.empty()) {
++    if (IsValidPersistedUserAgent(saved_ua)) {
 +      base::AutoLock auto_lock(lock_);
 +      settings_["user_agent_override"] = saved_ua;
++    } else if (!saved_ua.empty()) {
++      experiment_config_->ClearPref(kUserAgentOverride);
++      experiment_config_->CommitPendingWrite();
 +    }
 +  }
  }
  
  // static
-@@ -120,6 +132,24 @@ void GlobalFeatures::SetSettings(std::string_view key,
+@@ -120,6 +150,31 @@ void GlobalFeatures::SetSettings(std::string_view key,
      }();
    }
  
 +  if (key == "user_agent_override" && experiment_config_) {
 +    if (const auto* s = std::get_if<std::string>(&value)) {
-+      if (init_task_runner_ && !init_task_runner_->RunsTasksInCurrentSequence()) {
-+        init_task_runner_->PostTask(
-+            FROM_HERE,
-+            base::BindOnce(
-+                [](PrefService* prefs, std::string ua) {
-+                  prefs->SetString(kUserAgentOverride, ua);
-+                  prefs->CommitPendingWrite();
-+                },
-+                base::Unretained(experiment_config_.get()), *s));
-+      } else {
-+        experiment_config_->SetString(kUserAgentOverride, *s);
-+        experiment_config_->CommitPendingWrite();
++      if (!IsValidPersistedUserAgent(*s)) {
++        base::AutoLock auto_lock(lock_);
++        settings_.erase("user_agent_override");
++        return;
++      }
++      if (init_task_runner_) {
++        if (!init_task_runner_->RunsTasksInCurrentSequence()) {
++          init_task_runner_->PostTask(
++              FROM_HERE,
++              base::BindOnce(
++                  [](PrefService* prefs, std::string ua) {
++                    prefs->SetString(kUserAgentOverride, ua);
++                    prefs->CommitPendingWrite();
++                  },
++                  base::Unretained(experiment_config_.get()), *s));
++        } else {
++          experiment_config_->SetString(kUserAgentOverride, *s);
++          experiment_config_->CommitPendingWrite();
++        }
 +      }
 +    }
 +  }
@@ -1707,7 +2300,7 @@ index 2b4cadbbee3..a3f6e988816 100644
    base::HangWatcher::UpdateConfiguration();
  }
  
-@@ -236,6 +266,7 @@ void GlobalFeatures::RegisterPrefs(PrefRegistrySimple* registry) {
+@@ -236,6 +291,7 @@ void GlobalFeatures::RegisterPrefs(PrefRegistrySimple* registry) {
    registry->RegisterStringPref(kSafeConfigMinVersion, std::string());
    registry->RegisterTimePref(variations::prefs::kVariationsLastFetchTime,
                               base::Time(), PrefRegistry::LOSSY_PREF);
@@ -1758,13 +2351,14 @@ index 00000000000..6bc5c12b45b
 +}
 diff --git a/cobalt/browser/h5vcc_astryxtube/h5vcc_astryxtube_impl.cc b/cobalt/browser/h5vcc_astryxtube/h5vcc_astryxtube_impl.cc
 new file mode 100644
-index 00000000000..ef89d760f77
+index 00000000000..61396c4a90b
 --- /dev/null
 +++ b/cobalt/browser/h5vcc_astryxtube/h5vcc_astryxtube_impl.cc
-@@ -0,0 +1,76 @@
+@@ -0,0 +1,93 @@
 +#include "cobalt/browser/h5vcc_astryxtube/h5vcc_astryxtube_impl.h"
 +
 +#include <string>
++#include <string_view>
 +
 +#include "build/build_config.h"
 +#include "cobalt/browser/global_features.h"
@@ -1775,6 +2369,22 @@ index 00000000000..ef89d760f77
 +#endif  // BUILDFLAG(IS_ANDROID)
 +
 +namespace h5vcc_astryxtube {
++namespace {
++
++bool IsValidUserAgentHeader(std::string_view ua) {
++  if (ua.empty() || ua.size() > 512) {
++    return false;
++  }
++  for (unsigned char c : ua) {
++    if (c < 0x20 || c > 0x7E) {
++      return false;
++    }
++  }
++  return true;
++}
++
++}  // namespace
++
 +#if BUILDFLAG(IS_ANDROID)
 +using base::android::AttachCurrentThread;
 +using starboard::StarboardBridge;
@@ -1802,7 +2412,7 @@ index 00000000000..ef89d760f77
 +    return;
 +  }
 +#endif
-+  std::move(callback).Run("1.0.0");
++  std::move(callback).Run("1.0.1");
 +}
 +
 +void H5vccAstryxTubeImpl::GetArchitecture(GetArchitectureCallback callback) {
@@ -1830,7 +2440,7 @@ index 00000000000..ef89d760f77
 +}
 +
 +void H5vccAstryxTubeImpl::SetUserAgent(const std::string& user_agent) {
-+  if (user_agent.empty() || user_agent.size() > 512) {
++  if (!IsValidUserAgentHeader(user_agent)) {
 +    return;
 +  }
 +  cobalt::GlobalFeatures::GetInstance()->SetSettings("user_agent_override",
@@ -2199,7 +2809,7 @@ index 78730e35d02..7350f7a682d 100644
    <color name="primary">@color/cobalt_gray</color>
  </resources>
 diff --git a/cobalt/shell/android/shell_apk/AndroidManifest.xml.jinja2 b/cobalt/shell/android/shell_apk/AndroidManifest.xml.jinja2
-index a3191cc5485..43a9f24cbbc 100644
+index a3191cc5485..4361c66acb8 100644
 --- a/cobalt/shell/android/shell_apk/AndroidManifest.xml.jinja2
 +++ b/cobalt/shell/android/shell_apk/AndroidManifest.xml.jinja2
 @@ -1,21 +1,5 @@
@@ -2225,7 +2835,7 @@ index a3191cc5485..43a9f24cbbc 100644
  <manifest xmlns:android="http://schemas.android.com/apk/res/android"
      xmlns:tools="http://schemas.android.com/tools"
      package="{{ manifest_package }}">
-@@ -25,32 +9,17 @@
+@@ -25,44 +9,30 @@
      <uses-feature android:name="android.hardware.touchscreen" android:required="false"/>
      <uses-feature android:glEsVersion="0x00020000" android:required="true"/>
  
@@ -2245,20 +2855,22 @@ index a3191cc5485..43a9f24cbbc 100644
      <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
      <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK"/>
 -    <!-- DIAL server requires permission to query running apps and tasks -->
-     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
+-    <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
      <uses-permission android:name="android.permission.GET_TASKS" />
- 
+-
 -    <!-- https://iabtechlab.com/OTT-IFA, AdvertisingIdClient.Info.getId() -->
 -    {% if enable_ad_id_permission %}
 -    {% block ad_id_permission_block %}
 -    <uses-permission android:name="com.google.android.gms.permission.AD_ID"/>
 -    {% endblock %}
 -    {% endif %}
--
++    <uses-permission android:name="com.google.android.gms.permission.AD_ID" tools:node="remove"/>
+ 
      {% block extra_uses_permissions %}
      {% endblock %}
  
-@@ -58,11 +27,11 @@
+     <application android:name="{% block application_name %}dev.cobalt.app.CobaltApplication{% endblock %}"
++            android:allowBackup="false"
              android:icon="@mipmap/ic_app"
              android:banner="@drawable/app_banner"
              android:zygotePreloadName="org.chromium.content_public.app.ZygotePreload"
@@ -2274,7 +2886,7 @@ index a3191cc5485..43a9f24cbbc 100644
          {% block main_activity %}
          <activity android:name="dev.cobalt.app.MainActivity"
                    android:launchMode="singleTask"
-@@ -75,9 +44,9 @@
+@@ -75,9 +45,9 @@
              <meta-data android:name="cobalt.ENABLE_SPLASH_SCREEN" android:value="true"/>
              <meta-data android:name="com.google.android.tv.pip.category" android:value="communication" />
              <meta-data android:name="cobalt.EVERGREEN_LITE" android:value="false"/>
@@ -2286,7 +2898,7 @@ index a3191cc5485..43a9f24cbbc 100644
              <meta-data android:name="android.app.lib_name" android:value="cobalt"/>
              <intent-filter>
                <action android:name="android.intent.action.MAIN"/>
-@@ -87,7 +56,6 @@
+@@ -87,7 +57,6 @@
              </intent-filter>
              <intent-filter>
                <action android:name="android.intent.action.VIEW"/>
@@ -2294,7 +2906,7 @@ index a3191cc5485..43a9f24cbbc 100644
                <category android:name="android.intent.category.DEFAULT"/>
                <category android:name="android.intent.category.BROWSABLE"/>
                <data android:scheme="http"/>
-@@ -95,9 +63,21 @@
+@@ -95,9 +64,21 @@
                <data android:host="youtube.com"/>
                <data android:host="www.youtube.com"/>
                <data android:host="m.youtube.com"/>
@@ -2316,7 +2928,7 @@ index a3191cc5485..43a9f24cbbc 100644
          </activity>
          {% endblock %}
  
-@@ -110,11 +90,6 @@
+@@ -110,11 +91,6 @@
                    android:supportsPictureInPicture="true">
          </activity>
  
@@ -2328,7 +2940,7 @@ index a3191cc5485..43a9f24cbbc 100644
          {% set num_sandboxed_services = 40 %}
          <meta-data android:name="org.chromium.content.browser.NUM_SANDBOXED_SERVICES"
                     android:value="{{ num_sandboxed_services }}"/>
-@@ -143,8 +118,6 @@
+@@ -143,8 +119,6 @@
          <service android:name="org.chromium.content_shell_apk.ChildProcessLauncherTestHelperService"
              android:process=":ChildProcessLauncherHelper" />
  
@@ -2337,7 +2949,7 @@ index a3191cc5485..43a9f24cbbc 100644
          {% set num_test_services = 2 %}
          <meta-data android:name="org.chromium.content.browser.NUM_TEST_SERVICES"
                     android:value="{{ num_test_services }}"/>
-@@ -156,17 +129,7 @@
+@@ -156,17 +130,7 @@
          {% endfor %}
          {% block extra_application_definitions_for_test %}
          {% endblock %}
@@ -2402,7 +3014,7 @@ index 97f6f543d63..c30d814faba 100644
  
        animate(() => console.log('splash animation completed!'));
 diff --git a/starboard/android/shared/base_starboard_bridge.cc b/starboard/android/shared/base_starboard_bridge.cc
-index 7a679a43879..51b833fe0e5 100644
+index 7a679a43879..636f84b1162 100644
 --- a/starboard/android/shared/base_starboard_bridge.cc
 +++ b/starboard/android/shared/base_starboard_bridge.cc
 @@ -461,19 +461,13 @@ void StarboardBridge::HideSplashScreen(JNIEnv* env) const {
@@ -2438,6 +3050,22 @@ index 7a679a43879..51b833fe0e5 100644
  void StarboardBridge::EnterPIP(JNIEnv* env) const {
    SB_CHECK(env);
    Java_BaseStarboardBridge_enterPIP(env, j_starboard_bridge_);
+@@ -508,15 +497,6 @@ bool StarboardBridge::HasSystemFeature(JNIEnv* env, const char* feature_name) co
+       env, j_starboard_bridge_, ConvertUTF8ToJavaString(env, feature_name));
+ }
+ 
+-void StarboardBridge::ShowAlertDialog(JNIEnv* env,
+-                                       const char* title,
+-                                       const char* message) const {
+-  SB_CHECK(env);
+-  Java_BaseStarboardBridge_showAlertDialog(
+-      env, j_starboard_bridge_, ConvertUTF8ToJavaString(env, title),
+-      ConvertUTF8ToJavaString(env, message));
+-}
+-
+ void StarboardBridge::SetStartupDiagnosisInfo(const char* key,
+                                               const char* value) const {
+   JNIEnv* env = AttachCurrentThread();
 diff --git a/starboard/android/shared/configuration_constants.cc b/starboard/android/shared/configuration_constants.cc
 index 82975ba8dd3..15bb2120dd7 100644
 --- a/starboard/android/shared/configuration_constants.cc
@@ -2475,10 +3103,10 @@ index 3c6b954ffef..dfd00df05a8 100644
    ScopedJavaLocalRef<jobject> j_create_media_codec_bridge_result(
        Java_CreateMediaCodecBridgeResult_Constructor(env));
 diff --git a/starboard/android/shared/starboard_bridge.h b/starboard/android/shared/starboard_bridge.h
-index 153496da90a..cf69daf7f66 100644
+index 153496da90a..48f13c45914 100644
 --- a/starboard/android/shared/starboard_bridge.h
 +++ b/starboard/android/shared/starboard_bridge.h
-@@ -109,12 +109,10 @@ class StarboardBridge {
+@@ -109,15 +109,12 @@ class StarboardBridge {
  
    void HideSplashScreen(JNIEnv* env) const;
  
@@ -2491,7 +3119,10 @@ index 153496da90a..cf69daf7f66 100644
 -  void SetFrameRate(JNIEnv* env, float frame_rate) const;
    void EnterPIP(JNIEnv* env) const;
    bool HasSystemFeature(JNIEnv* env, const char* feature_name) const;
-   void ShowAlertDialog(JNIEnv* env, const char* title, const char* message) const;
+-  void ShowAlertDialog(JNIEnv* env, const char* title, const char* message) const;
+ 
+   void SetStartupMilestone(jint milestone) const;
+   void SetStartupDiagnosisInfo(const char* key, const char* value) const;
 diff --git a/third_party/blink/renderer/bindings/generated_in_modules.gni b/third_party/blink/renderer/bindings/generated_in_modules.gni
 index 9a52c06e56f..d4bade1b88a 100644
 --- a/third_party/blink/renderer/bindings/generated_in_modules.gni
@@ -2687,10 +3318,10 @@ index 00000000000..58e3fba6478
 +}
 diff --git a/third_party/blink/renderer/modules/cobalt/h5vcc_astryx_tube/h_5_vcc_astryx_tube.cc b/third_party/blink/renderer/modules/cobalt/h5vcc_astryx_tube/h_5_vcc_astryx_tube.cc
 new file mode 100644
-index 00000000000..418daf9ef68
+index 00000000000..b2904cc24b9
 --- /dev/null
 +++ b/third_party/blink/renderer/modules/cobalt/h5vcc_astryx_tube/h_5_vcc_astryx_tube.cc
-@@ -0,0 +1,178 @@
+@@ -0,0 +1,191 @@
 +#include "third_party/blink/renderer/modules/cobalt/h5vcc_astryx_tube/h_5_vcc_astryx_tube.h"
 +
 +#include "build/build_config.h"
@@ -2698,6 +3329,7 @@ index 00000000000..418daf9ef68
 +#include "third_party/blink/renderer/core/dom/dom_exception.h"
 +#include "third_party/blink/renderer/core/execution_context/execution_context.h"
 +#include "third_party/blink/renderer/core/frame/local_dom_window.h"
++#include "third_party/blink/renderer/core/frame/local_frame.h"
 +#include "third_party/blink/renderer/platform/bindings/exception_state.h"
 +#include "third_party/blink/renderer/platform/weborigin/security_origin.h"
 +#include "third_party/blink/renderer/platform/wtf/functional.h"
@@ -2709,6 +3341,28 @@ index 00000000000..418daf9ef68
 +#endif  // BUILDFLAG(IS_ANDROID)
 +
 +namespace blink {
++namespace {
++
++bool IsValidPrintableAsciiHeader(const WTF::String& value) {
++  if (value.IsNull() || value.empty() || value.length() > 512) {
++    return false;
++  }
++  for (unsigned i = 0; i < value.length(); ++i) {
++    UChar c = value[i];
++    if (c < 0x20 || c > 0x7E) {
++      return false;
++    }
++  }
++  return true;
++}
++
++bool IsAllowedSystemFeature(const WTF::String& feature_name) {
++  return feature_name == "android.software.picture_in_picture" ||
++         feature_name == "android.software.leanback" ||
++         feature_name == "android.software.leanback_only";
++}
++
++}  // namespace
 +
 +H5vccAstryxTube::H5vccAstryxTube(LocalDOMWindow& window)
 +    : ExecutionContextLifecycleObserver(window.GetExecutionContext()),
@@ -2725,6 +3379,11 @@ index 00000000000..418daf9ef68
 +bool H5vccAstryxTube::IsTrustedOrigin() const {
 +  auto* context = GetExecutionContext();
 +  if (!context) {
++    return false;
++  }
++  auto* window = DynamicTo<LocalDOMWindow>(context);
++  if (!window || !window->GetFrame() ||
++      !window->GetFrame()->IsOutermostMainFrame()) {
 +    return false;
 +  }
 +  const SecurityOrigin* origin = context->GetSecurityOrigin();
@@ -2749,7 +3408,7 @@ index 00000000000..418daf9ef68
 +  auto* env = base::android::AttachCurrentThread();
 +  return String::FromUTF8(bridge->GetVersion(env));
 +#else
-+  return "1.0.0";
++  return "1.0.1";
 +#endif
 +}
 +
@@ -2807,7 +3466,7 @@ index 00000000000..418daf9ef68
 +  if (!IsTrustedOrigin()) {
 +    return false;
 +  }
-+  if (user_agent.IsNull() || user_agent.empty() || user_agent.length() > 512) {
++  if (!IsValidPrintableAsciiHeader(user_agent)) {
 +    exception_state.ThrowTypeError("Invalid user agent");
 +    return false;
 +  }
@@ -2831,6 +3490,9 @@ index 00000000000..418daf9ef68
 +    exception_state.ThrowTypeError("Feature name cannot be empty");
 +    return false;
 +  }
++  if (!IsAllowedSystemFeature(feature_name)) {
++    return false;
++  }
 +#if BUILDFLAG(IS_ANDROID)
 +  auto* bridge = starboard::StarboardBridge::GetInstance();
 +  if (!bridge) {
@@ -2844,24 +3506,6 @@ index 00000000000..418daf9ef68
 +#endif
 +}
 +
-+void H5vccAstryxTube::ShowAlertDialog(const WTF::String& title,
-+                                      const WTF::String& message) {
-+  if (!IsTrustedOrigin() || title.IsNull() || title.empty() ||
-+      message.IsNull() || message.empty()) {
-+    return;
-+  }
-+#if BUILDFLAG(IS_ANDROID)
-+  auto* bridge = starboard::StarboardBridge::GetInstance();
-+  if (!bridge) {
-+    return;
-+  }
-+  auto* env = base::android::AttachCurrentThread();
-+  std::string title_utf8 = title.Utf8();
-+  std::string msg_utf8 = message.Utf8();
-+  bridge->ShowAlertDialog(env, title_utf8.c_str(), msg_utf8.c_str());
-+#endif
-+}
-+
 +void H5vccAstryxTube::Trace(Visitor* visitor) const {
 +  visitor->Trace(service_);
 +  ScriptWrappable::Trace(visitor);
@@ -2871,10 +3515,10 @@ index 00000000000..418daf9ef68
 +}  // namespace blink
 diff --git a/third_party/blink/renderer/modules/cobalt/h5vcc_astryx_tube/h_5_vcc_astryx_tube.h b/third_party/blink/renderer/modules/cobalt/h5vcc_astryx_tube/h_5_vcc_astryx_tube.h
 new file mode 100644
-index 00000000000..c3de57abfe7
+index 00000000000..87a7ca27dd1
 --- /dev/null
 +++ b/third_party/blink/renderer/modules/cobalt/h5vcc_astryx_tube/h_5_vcc_astryx_tube.h
-@@ -0,0 +1,52 @@
+@@ -0,0 +1,51 @@
 +#ifndef THIRD_PARTY_BLINK_RENDERER_MODULES_COBALT_H5VCC_ASTRYX_TUBE_H_5_VCC_ASTRYX_TUBE_H_
 +#define THIRD_PARTY_BLINK_RENDERER_MODULES_COBALT_H5VCC_ASTRYX_TUBE_H_5_VCC_ASTRYX_TUBE_H_
 +
@@ -2912,7 +3556,6 @@ index 00000000000..c3de57abfe7
 +  bool HasSystemFeature(ScriptState* script_state,
 +                        const WTF::String& feature_name,
 +                        ExceptionState& exception_state);
-+  void ShowAlertDialog(const WTF::String& title, const WTF::String& message);
 +
 +  void Trace(Visitor*) const override;
 +
@@ -2929,10 +3572,10 @@ index 00000000000..c3de57abfe7
 +#endif  // THIRD_PARTY_BLINK_RENDERER_MODULES_COBALT_H5VCC_ASTRYX_TUBE_H_5_VCC_ASTRYX_TUBE_H_
 diff --git a/third_party/blink/renderer/modules/cobalt/h5vcc_astryx_tube/h_5_vcc_astryx_tube.idl b/third_party/blink/renderer/modules/cobalt/h5vcc_astryx_tube/h_5_vcc_astryx_tube.idl
 new file mode 100644
-index 00000000000..64c7c12cda3
+index 00000000000..5e84ead5311
 --- /dev/null
 +++ b/third_party/blink/renderer/modules/cobalt/h5vcc_astryx_tube/h_5_vcc_astryx_tube.idl
-@@ -0,0 +1,16 @@
+@@ -0,0 +1,15 @@
 +[
 +    Exposed=Window,
 +    SecureContext
@@ -2947,7 +3590,6 @@ index 00000000000..64c7c12cda3
 +  boolean SetUserAgent(DOMString user_agent);
 +  [CallWith=ScriptState, RaisesException]
 +  boolean HasSystemFeature(DOMString feature_name);
-+  void ShowAlertDialog(DOMString title, DOMString message);
 +};
 diff --git a/third_party/blink/renderer/modules/cobalt/h5vcc_tizen_tube/BUILD.gn b/third_party/blink/renderer/modules/cobalt/h5vcc_tizen_tube/BUILD.gn
 deleted file mode 100644

@@ -1,6 +1,6 @@
 {
   "name": "astryxtube-userscript",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Minimalist, high-performance AstryxTube userscript bundled for Cobalt on TCL Android TV",
   "private": true,
   "type": "module",
@@ -8,8 +8,8 @@
     "build": "rollup -c rollup.config.js"
   },
   "devDependencies": {
-    "@rollup/plugin-terser": "^0.4.4",
     "rollup": "^4.24.0",
-    "rollup-plugin-string": "^3.0.0"
+    "rollup-plugin-string": "^3.0.0",
+    "terser": "^5.36.0"
   }
 }

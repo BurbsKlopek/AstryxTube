@@ -72,7 +72,12 @@ export const configChangeEmitter = {
   },
 };
 
+export function isKnownConfigKey(key) {
+  return typeof key === 'string' && Object.hasOwn(defaultConfig, key);
+}
+
 export function configRead(key) {
+  if (!isKnownConfigKey(key)) return undefined;
   if (localConfig[key] === undefined) {
     localConfig[key] = defaultConfig[key];
   }
@@ -80,6 +85,7 @@ export function configRead(key) {
 }
 
 export function configWrite(key, value) {
+  if (!isKnownConfigKey(key)) return;
   localConfig[key] = value;
   try {
     window.localStorage.setItem(CONFIG_KEY, origJsonStringify(localConfig));

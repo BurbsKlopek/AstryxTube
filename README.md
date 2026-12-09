@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  Package ID: <code>com.astryxtv.tube</code> &nbsp;•&nbsp; Version: <code>1.0.0</code> &nbsp;•&nbsp; Target ABI: <code>armeabi-v7a</code>
+  Package ID: <code>com.astryxtv.tube</code> &nbsp;•&nbsp; Version: <code>1.0.1</code> &nbsp;•&nbsp; Target ABI: <code>armeabi-v7a</code>
 </p>
 
 ---
@@ -18,7 +18,7 @@
 
 AstryxTube is a clean, rebranded, ground-up audited fork of [TizenTube Cobalt](https://github.com/reisxd/TizenTubeCobalt) and [TizenTube](https://github.com/reisxd/TizenTube) designed to fit natively alongside **Astryx Compose Launcher** on TCL 4K Android TV hardware:
 
-- **Zero-Latency Bundled Userscript:** The custom **36 KB** native ES2022 userscript is compiled directly into Blink (`ClassicScript::CreateUnspecifiedScript`), eliminating external `cdn.jsdelivr.net` network requests, cache-busting cold downloads, and startup `HEAD` probes.
+- **Zero-Latency Bundled Userscript:** The custom **37 KB** native ES2022 userscript is compiled directly into Blink (`ClassicScript::CreateUnspecifiedScript`), eliminating external `cdn.jsdelivr.net` network requests, cache-busting cold downloads, and startup `HEAD` probes (94.7% smaller than upstream's 693 KB remote script).
 - **Minimalist Settings Only:** No social/donation QR menus, Samsung Tizen legacy switches, screen dimming, clock overlays, sidebar rewriters, unsupported AFR toggles, or 32 unused translation bundles. Only:
   - **AdBlock** (videos, home masthead, shelves, Shorts, inline playback)
   - **SponsorBlock** (categories, manual skip prompts, skip toasts, highlight jump)
@@ -44,9 +44,9 @@ AstryxTube is a clean, rebranded, ground-up audited fork of [TizenTube Cobalt](h
 - Fixed recursive `JSON.parse` / `JSON.stringify` hooks, nested setting-write loops, duplicate popup entries, and `0-9` seeking firing inside search inputs.
 
 ### Native Cobalt Runtime (`patches/astryxtube-cobalt.patch`)
-- **Security & Permissions:** Scoped CSP strictly to `https://*.youtube.com` documents and `sponsor.ajay.app` / `dearrow-thumb.ajay.app` (`connect-src`/`img-src` only); restricted `window.h5vcc.astryxtube` Blink/Mojo access to trusted YouTube main frames; removed remote arbitrary APK installer (`installAppFromURL`, `REQUEST_INSTALL_PACKAGES`) and unused permissions (`AD_ID`, `CAMERA`, `ACCESS_COARSE_LOCATION`, `VIBRATE`, `WRITE_EXTERNAL_STORAGE`).
-- **DIAL Casting Hardening:** Rebranded casting identity to `AstryxTube`, enforced strict RFC1918 local IP checks (`172.16.0.0/12`, `::ffff:`), added 64 KiB body limit + full read loop, bounded 4-thread pool, 5s socket timeout, `SO_REUSEADDR`, restricted CORS, async startup off the main UI thread, and dynamic IP refresh in `DiscoveryServer` after TV sleep.
-- **Stability & Remote UX:** Disarmed `StartupGuard` on destroy; preserved key repeat count & timestamps for smooth D-pad hold-scrolling; disabled Android's default yellow focus highlight overlay; forwarded voice search permission callbacks to `ActivityWindowAndroid`; normalized `vnd.youtube:` deep links without stale replay; filtered `VolumeStateReceiver` strictly to `STREAM_MUSIC`; added timeouts & 4 MiB cap to `ArtworkDownloaderDefault`; made `FontUtil` writes atomic; persisted `astryxtube.user_agent_override` thread-safely across restarts.
+- **Security & Permissions:** Scoped CSP strictly to `https://*.youtube.com` documents and `sponsor.ajay.app` / `dearrow-thumb.ajay.app` (`connect-src`/`img-src` only); restricted `window.h5vcc.astryxtube` Blink/Mojo access to outermost main-frame HTTPS YouTube origins with allowlisted system feature checks and printable-ASCII `User-Agent` header validation across Blink, Mojo, `GlobalFeatures`, and `CobaltContentBrowserClient`; removed unused `ShowAlertDialog`, remote arbitrary APK installer (`installAppFromURL`, `REQUEST_INSTALL_PACKAGES`), `android:allowBackup` (set `false`), `QUERY_ALL_PACKAGES`, and AAR-merged `AD_ID` (`tools:node="remove"`); signed releases with a dedicated 4096-bit RSA APK v2+v3 release keystore outside git.
+- **DIAL Casting Hardening:** Rebranded casting identity to `AstryxTube`, enforced strict RFC1918 local IP checks (`172.16.0.0/12`, `::ffff:`), added bounded HTTP line reading (4 KiB/line), bounded 4-thread / 16-queue `ThreadPoolExecutor`, 64 KiB body limit, 5s socket timeout, `SO_REUSEADDR`, loopback-only `yumi` writes with strict `Origin` validation and XML 1.0 control-char stripping, async startup off the main UI thread, and local-IP + allowlisted `ST` filtering with dynamic IP refresh in `DiscoveryServer`.
+- **Stability, Deep Links & Artwork:** Disarmed `StartupGuard` on destroy; preserved key repeat count & timestamps for smooth D-pad hold-scrolling; disabled Android's default yellow focus highlight overlay; forwarded voice search permission callbacks to `ActivityWindowAndroid`; validated `vnd.youtube:` and HTTPS YouTube deep links and gated `url_params` to non-release builds; filtered `VolumeStateReceiver` strictly to `STREAM_MUSIC`; hardened `ArtworkDownloaderDefault` with HTTPS-only allowlisted thumbnail hosts, private-IP SSRF checks on manual redirects, 4 MiB wire cap, and two-pass `inJustDecodeBounds` decoding (`<= 1920x1080`); made `FontUtil` writes atomic; persisted validated `astryxtube.user_agent_override` thread-safely across restarts.
 
 ---
 
@@ -70,10 +70,10 @@ AstryxTube/
 ## Quick Start
 
 ### Install Prebuilt Release APK
-Download `AstryxTube-arm-v1.0.0.apk` from [GitHub Releases](https://github.com/BurbsKlopek/AstryxTube/releases/latest) and install over ADB:
+Download `AstryxTube-arm-v1.0.1.apk` from [GitHub Releases](https://github.com/BurbsKlopek/AstryxTube/releases/latest) and install over ADB:
 
 ```bash
-./scripts/deploy-tv.sh 192.168.1.200:5555 path/to/AstryxTube-arm-v1.0.0.apk
+./scripts/deploy-tv.sh 192.168.1.200:5555 path/to/AstryxTube-arm-v1.0.1.apk
 ```
 
 ### Build Userscript Only

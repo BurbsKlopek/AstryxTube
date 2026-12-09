@@ -1,5 +1,15 @@
 import { string } from 'rollup-plugin-string';
-import terser from '@rollup/plugin-terser';
+import { minify } from 'terser';
+
+function terserMinify(options) {
+  return {
+    name: 'terser-minify',
+    async renderChunk(code) {
+      const result = await minify(code, options);
+      return { code: result.code, map: null };
+    },
+  };
+}
 
 export default {
   input: 'src/index.js',
@@ -13,7 +23,7 @@ export default {
     string({
       include: '**/*.css',
     }),
-    terser({
+    terserMinify({
       ecma: 2022,
       module: false,
       compress: {

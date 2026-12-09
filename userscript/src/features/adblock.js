@@ -52,13 +52,24 @@ function fetchDeArrow(videoId) {
           if (data) {
             let bestTitle = null;
             if (Array.isArray(data.titles) && data.titles.length > 0) {
-              const voted = data.titles.reduce((a, b) => ((a.votes ?? 0) >= (b.votes ?? 0) ? a : b));
-              if (voted?.title) bestTitle = voted.title;
+              const voted = data.titles.reduce((a, b) =>
+                (Number.isFinite(a?.votes) ? a.votes : 0) >= (Number.isFinite(b?.votes) ? b.votes : 0) ? a : b
+              );
+              if (typeof voted?.title === 'string' && voted.title.length > 0 && voted.title.length <= 200) {
+                bestTitle = voted.title;
+              }
             }
             let bestTimestamp = null;
             if (Array.isArray(data.thumbnails) && data.thumbnails.length > 0) {
-              const voted = data.thumbnails.reduce((a, b) => ((a.votes ?? 0) >= (b.votes ?? 0) ? a : b));
-              if (typeof voted?.timestamp === 'number' && !voted.original) {
+              const voted = data.thumbnails.reduce((a, b) =>
+                (Number.isFinite(a?.votes) ? a.votes : 0) >= (Number.isFinite(b?.votes) ? b.votes : 0) ? a : b
+              );
+              if (
+                typeof voted?.timestamp === 'number' &&
+                Number.isFinite(voted.timestamp) &&
+                voted.timestamp >= 0 &&
+                !voted.original
+              ) {
                 bestTimestamp = voted.timestamp;
               }
             }
@@ -355,8 +366,15 @@ function patchJsonParse() {
         const sbSegments = window.__astryxSponsorBlock?.segments;
         if (configRead('enableSponsorBlock') && Array.isArray(manualSkips) && manualSkips.length > 0 && Array.isArray(sbSegments)) {
           for (const segment of sbSegments) {
-            if (manualSkips.includes(segment.category)) {
-              const label = SEGMENT_LABELS[segment.category] || segment.category;
+            if (
+              typeof segment?.category === 'string' &&
+              Object.hasOwn(SEGMENT_LABELS, segment.category) &&
+              manualSkips.includes(segment.category) &&
+              Array.isArray(segment.segment) &&
+              Number.isFinite(segment.segment[0]) &&
+              Number.isFinite(segment.segment[1])
+            ) {
+              const label = SEGMENT_LABELS[segment.category];
               overlay.timelyActionRenderers.push(
                 timelyAction(
                   `Skip ${label}`,

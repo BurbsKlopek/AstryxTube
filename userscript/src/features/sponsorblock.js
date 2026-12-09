@@ -5,7 +5,9 @@ import { showToast } from '../utils/ytUI.js';
 
 const SPONSORBLOCK_API = 'https://sponsor.ajay.app/api';
 
-const BAR_TYPES = {
+const MAX_SPONSOR_SEGMENTS = 200;
+
+const BAR_TYPES = Object.freeze({
   sponsor: { color: '#00d400', opacity: '0.75', name: 'sponsor' },
   intro: { color: '#00ffff', opacity: '0.75', name: 'intro' },
   outro: { color: '#0202ed', opacity: '0.75', name: 'outro' },
@@ -15,7 +17,27 @@ const BAR_TYPES = {
   filler: { color: '#7300ff', opacity: '0.85', name: 'filler' },
   music_offtopic: { color: '#ff9900', opacity: '0.75', name: 'non-music section' },
   poi_highlight: { color: '#ff2e93', opacity: '0.9', name: 'highlight' },
-};
+});
+
+function sanitizeSegments(rawSegments) {
+  if (!Array.isArray(rawSegments)) return [];
+  const valid = [];
+  for (let i = 0; i < rawSegments.length && valid.length < MAX_SPONSOR_SEGMENTS; i++) {
+    const seg = rawSegments[i];
+    if (!seg || typeof seg !== 'object') continue;
+    if (typeof seg.category !== 'string' || !Object.hasOwn(BAR_TYPES, seg.category)) continue;
+    if (!Array.isArray(seg.segment) || seg.segment.length < 2) continue;
+    const start = seg.segment[0];
+    const end = seg.segment[1];
+    if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || end < start) continue;
+    valid.push({
+      UUID: typeof seg.UUID === 'string' ? seg.UUID : `${seg.category}:${start}:${end}`,
+      category: seg.category,
+      segment: [start, end],
+    });
+  }
+  return valid;
+}
 
 const ALL_CATEGORIES = Object.keys(BAR_TYPES);
 const ENCODED_CATEGORIES = encodeURIComponent(JSON.stringify(ALL_CATEGORIES));
@@ -67,10 +89,11 @@ class SponsorBlockHandler {
       const results = await resp.json();
       if (!this.active || !Array.isArray(results)) return;
 
-      const entry = results.find((v) => v.videoID === this.videoID);
-      if (!entry?.segments?.length) return;
+      const entry = results.find((v) => v && v.videoID === this.videoID);
+      const segments = sanitizeSegments(entry?.segments);
+      if (segments.length === 0) return;
 
-      this.segments = entry.segments;
+      this.segments = segments;
       this.manualSkippableCategories = new Set(configRead('sponsorBlockManualSkips') || []);
       this.skippableCategories = this.getSkippableCategories();
 
@@ -151,9 +174,12 @@ class SponsorBlockHandler {
     const frag = document.createDocumentFragment();
     for (const seg of this.segments) {
       const [start, end] = seg.segment;
-      const bar = BAR_TYPES[seg.category] || { color: '#3b82f6', opacity: '0.7' };
-      const leftPct = (100 * start) / duration;
-      const widthPct = seg.category === 'poi_highlight' ? 1 : (100 * (end - start)) / duration;
+      const bar = Object.hasOwn(BAR_TYPES, seg.category)
+        ? BAR_TYPES[seg.category]
+        : { color: '#3b82f6', opacity: '0.7' };
+      const leftPct = Math.max(0, Math.min(100, (100 * start) / duration));
+      const rawWidth = seg.category === 'poi_highlight' ? 1 : (100 * (end - start)) / duration;
+      const widthPct = Math.max(0, Math.min(100 - leftPct, rawWidth));
 
       const elm = document.createElement('div');
       elm.style.cssText =
@@ -253,7 +279,9 @@ class SponsorBlockHandler {
       }
 
       if (configRead('enableSponsorBlockToasts')) {
-        const label = BAR_TYPES[nextSeg.category]?.name || nextSeg.category;
+        const label = Object.hasOwn(BAR_TYPES, nextSeg.category)
+          ? BAR_TYPES[nextSeg.category].name
+          : nextSeg.category;
         showToast('AstryxTube • SponsorBlock', `Skipped ${label}`);
       }
 
