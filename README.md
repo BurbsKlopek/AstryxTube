@@ -1,0 +1,96 @@
+<p align="center">
+  <img src="assets/astryxtube-banner.png" alt="AstryxTube Banner" width="720" />
+</p>
+
+<h1 align="center">AstryxTube</h1>
+
+<p align="center">
+  <strong>Minimalist, high-speed, ad-free YouTube TV client built on Cobalt 27 — audited, stripped of bloat, and tuned specifically for TCL Android TV (MT5896 / ARM32 / 2.4 GB RAM / 4K@60Hz HDR).</strong>
+</p>
+
+<p align="center">
+  Package ID: <code>com.astryxtv.tube</code> &nbsp;•&nbsp; Version: <code>1.0.0</code> &nbsp;•&nbsp; Target ABI: <code>armeabi-v7a</code>
+</p>
+
+---
+
+## Why AstryxTube?
+
+AstryxTube is a clean, rebranded, ground-up audited fork of [TizenTube Cobalt](https://github.com/reisxd/TizenTubeCobalt) and [TizenTube](https://github.com/reisxd/TizenTube) designed to fit natively alongside **Astryx Compose Launcher** on TCL 4K Android TV hardware:
+
+- **Zero-Latency Bundled Userscript:** The custom **36 KB** native ES2022 userscript is compiled directly into Blink (`ClassicScript::CreateUnspecifiedScript`), eliminating external `cdn.jsdelivr.net` network requests, cache-busting cold downloads, and startup `HEAD` probes.
+- **Minimalist Settings Only:** No social/donation QR menus, Samsung Tizen legacy switches, screen dimming, clock overlays, sidebar rewriters, unsupported AFR toggles, or 32 unused translation bundles. Only:
+  - **AdBlock** (videos, home masthead, shelves, Shorts, inline playback)
+  - **SponsorBlock** (categories, manual skip prompts, skip toasts, highlight jump)
+  - **DeArrow** (clickbait title & optional thumbnail replacement with 200-entry LRU cache & throttled fetch queue)
+  - **Video Player** (Preferred Quality, Hardware Codec selector — AV1 / VP9 / H.264, Playback Speed & step increment)
+  - **Show YouTube Shorts** toggle
+- **Hardware-Tuned for TCL Smart TV Pro (`mt5896`, ARM32, 2.4 GB RAM, Mali-G52, 4K@60Hz HDR10/DV):**
+  - Raised Starboard cache directory budget (`24 MiB → 64 MiB`) and V8 compiled JS bytecode cache (`5 MiB → 12 MiB`) so YouTube TV's JS bundle stays compiled on disk across launches.
+  - Explicit **BT.709 limited-range SDR color metadata** for unspecified HD/UHD VP9 streams on `c2.mtk.vp9.decoder` (prevents washed-out BT.601 fallback while preserving HDR10/HLG/BT.2020).
+  - Disabled `EnablePerfettoSystemTracing`, `debuggable`, and `profileable` on release builds.
+  - Replaced redundant VP9 MediaSource/MediaCodec boot splash decoding with an instant static Midnight Nebula branded splash screen.
+  - Uses hardware WebCrypto SHA-256 (`aes pmull sha1 sha2`) for SponsorBlock prefix hashing and zero-dependency player controls (removed `esprima` + `estraverse`, Babel Chrome 47 ES5 transpilation, `core-js`, `whatwg-fetch`, `qrcode-npm`, and global `document.body` MutationObservers).
+
+---
+
+## Key Audit & Bug Fixes
+
+### Userscript (`userscript/`)
+- Fixed broken upstream DeArrow guard (`!item?.lockupViewModel?.contentType !== 'LOCKUP_CONTENT_TYPE_VIDEO'` always evaluated true).
+- Fixed `preferredVideoCodec` vs `videoPreferredCodec` key mismatch.
+- Fixed SponsorBlock 404 JSON parse crashes, playback-rate skip timing drift (e.g. 2x speed), seek-into-segment skips, playlist URL `v=` extraction, timer/observer leaks, and 4 Hz `getBoundingClientRect()` forced layout reflows during playback.
+- Fixed `PreferredQualityHandler` fallback to select the highest available quality `<= target` and properly reset when returning to `Auto`.
+- Fixed recursive `JSON.parse` / `JSON.stringify` hooks, nested setting-write loops, duplicate popup entries, and `0-9` seeking firing inside search inputs.
+
+### Native Cobalt Runtime (`patches/astryxtube-cobalt.patch`)
+- **Security & Permissions:** Scoped CSP strictly to `https://*.youtube.com` documents and `sponsor.ajay.app` / `dearrow-thumb.ajay.app` (`connect-src`/`img-src` only); restricted `window.h5vcc.astryxtube` Blink/Mojo access to trusted YouTube main frames; removed remote arbitrary APK installer (`installAppFromURL`, `REQUEST_INSTALL_PACKAGES`) and unused permissions (`AD_ID`, `CAMERA`, `ACCESS_COARSE_LOCATION`, `VIBRATE`, `WRITE_EXTERNAL_STORAGE`).
+- **DIAL Casting Hardening:** Rebranded casting identity to `AstryxTube`, enforced strict RFC1918 local IP checks (`172.16.0.0/12`, `::ffff:`), added 64 KiB body limit + full read loop, bounded 4-thread pool, 5s socket timeout, `SO_REUSEADDR`, restricted CORS, async startup off the main UI thread, and dynamic IP refresh in `DiscoveryServer` after TV sleep.
+- **Stability & Remote UX:** Disarmed `StartupGuard` on destroy; preserved key repeat count & timestamps for smooth D-pad hold-scrolling; disabled Android's default yellow focus highlight overlay; forwarded voice search permission callbacks to `ActivityWindowAndroid`; normalized `vnd.youtube:` deep links without stale replay; filtered `VolumeStateReceiver` strictly to `STREAM_MUSIC`; added timeouts & 4 MiB cap to `ArtworkDownloaderDefault`; made `FontUtil` writes atomic; persisted `astryxtube.user_agent_override` thread-safely across restarts.
+
+---
+
+## Repository Layout
+
+```text
+AstryxTube/
+├── assets/                   # High-res Midnight Nebula icon & 16:9 banner
+├── cobalt-overlay/           # Android TV mipmap icons, Leanback banners, splash & generated userscript header
+├── patches/
+│   └── astryxtube-cobalt.patch  # Clean patchset against upstream reisxd/TizenTubeCobalt main
+├── scripts/
+│   ├── build.sh              # End-to-end userscript + Cobalt ARM32 gold APK build
+│   ├── deploy-tv.sh          # One-command ADB install & launch on TCL TV
+│   └── embed_userscript.py   # Compiles minified JS into C++ constexpr header for Blink
+└── userscript/               # Minimalist ES2022 AstryxTube userscript source (Rollup + Terser)
+```
+
+---
+
+## Quick Start
+
+### Install Prebuilt Release APK
+Download `AstryxTube-arm-v1.0.0.apk` from [GitHub Releases](https://github.com/BurbsKlopek/AstryxTube/releases/latest) and install over ADB:
+
+```bash
+./scripts/deploy-tv.sh 192.168.1.200:5555 path/to/AstryxTube-arm-v1.0.0.apk
+```
+
+### Build Userscript Only
+```bash
+cd userscript
+npm install
+npm run build
+```
+
+### Full Cobalt ARM32 APK Build (via Colima Docker)
+```bash
+./scripts/build.sh
+./scripts/deploy-tv.sh
+```
+
+---
+
+## Credits & License
+
+Built on top of [Cobalt](https://cobalt.dev) (Apache-2.0), [TizenTube Cobalt](https://github.com/reisxd/TizenTubeCobalt), and [TizenTube](https://github.com/reisxd/TizenTube) (GPL-3.0). SponsorBlock and DeArrow powered by [sponsor.ajay.app](https://sponsor.ajay.app/).

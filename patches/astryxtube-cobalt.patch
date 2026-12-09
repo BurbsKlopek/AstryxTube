@@ -1,0 +1,3379 @@
+diff --git a/cobalt/android/BUILD.gn b/cobalt/android/BUILD.gn
+index a78eda338b1..0937c6c435f 100644
+--- a/cobalt/android/BUILD.gn
++++ b/cobalt/android/BUILD.gn
+@@ -20,7 +20,7 @@ jinja_template("cobalt_manifest") {
+   input = "//cobalt/shell/android/shell_apk/AndroidManifest.xml.jinja2"
+   output = cobalt_manifest
+   variables = [
+-    "manifest_package=io.gh.reisxd.tizentube.cobalt",
++    "manifest_package=com.astryxtv.tube",
+     "build_type=$build_type",
+   ]
+ }
+@@ -349,7 +349,7 @@ shared_library_with_jni("libchrobalt") {
+ }
+ 
+ android_apk("cobalt_apk") {
+-  apk_name = "Cobalt"
++  apk_name = "AstryxTube"
+   android_manifest = cobalt_manifest
+   android_manifest_dep = ":cobalt_manifest"
+   deps = [
+@@ -368,8 +368,8 @@ android_apk("cobalt_apk") {
+   shared_libraries = [ ":libchrobalt" ]
+   srcjar_deps = [ ":libchrobalt__jni_registration" ]
+   include_size_info = is_official_build
+-  version_code = "203"
+-  version_name = "2.0.3"
++  version_code = "100"
++  version_name = "1.0.0"
+   keystore_path = "../../../../.android/debug.keystore"
+   keystore_name = "androiddebugkey"
+   keystore_password = "android"
+diff --git a/cobalt/android/apk/app/src/main/java/dev/cobalt/coat/ArtworkDownloaderDefault.java b/cobalt/android/apk/app/src/main/java/dev/cobalt/coat/ArtworkDownloaderDefault.java
+index 1ca56bae0ed..2ffe5ba469e 100644
+--- a/cobalt/android/apk/app/src/main/java/dev/cobalt/coat/ArtworkDownloaderDefault.java
++++ b/cobalt/android/apk/app/src/main/java/dev/cobalt/coat/ArtworkDownloaderDefault.java
+@@ -1,17 +1,3 @@
+-// Copyright 2024 The Cobalt Authors. All Rights Reserved.
+-//
+-// Licensed under the Apache License, Version 2.0 (the "License");
+-// you may not use this file except in compliance with the License.
+-// You may obtain a copy of the License at
+-//
+-//     http://www.apache.org/licenses/LICENSE-2.0
+-//
+-// Unless required by applicable law or agreed to in writing, software
+-// distributed under the License is distributed on an "AS IS" BASIS,
+-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+-// See the License for the specific language governing permissions and
+-// limitations under the License.
+-
+ package dev.cobalt.coat;
+ 
+ import static dev.cobalt.util.Log.TAG;
+@@ -20,15 +6,17 @@ import android.graphics.Bitmap;
+ import android.graphics.BitmapFactory;
+ import android.util.Pair;
+ import dev.cobalt.util.Log;
++import java.io.ByteArrayOutputStream;
+ import java.io.IOException;
+ import java.io.InputStream;
+ import java.net.HttpURLConnection;
+ import java.net.URL;
+ 
+-/**
+- * Default implementation of ArtworkDownloader using java.net.HttpURLConnection to fetch artwork.
+- */
++/** Default ArtworkDownloader with bounded timeouts, status checks, and 4 MiB memory cap. */
+ public class ArtworkDownloaderDefault implements ArtworkDownloader {
++  private static final int CONNECT_TIMEOUT_MS = 5000;
++  private static final int READ_TIMEOUT_MS = 5000;
++  private static final int MAX_ARTWORK_BYTES = 4 * 1024 * 1024;
+ 
+   public ArtworkDownloaderDefault() {}
+ 
+@@ -38,28 +26,52 @@ public class ArtworkDownloaderDefault implements ArtworkDownloader {
+     HttpURLConnection conn = null;
+     InputStream is = null;
+     try {
+-      conn = (HttpURLConnection) new URL(url).openConnection();
+-      is = conn.getInputStream();
+-      bitmap = BitmapFactory.decodeStream(is);
++      URL parsed = new URL(url);
++      String protocol = parsed.getProtocol();
++      if (!"https".equalsIgnoreCase(protocol) && !"http".equalsIgnoreCase(protocol)) {
++        Log.w(TAG, "Rejected non-HTTP(S) artwork URL: %s", url);
++        artworkLoader.onDownloadFinished(Pair.create(url, null));
++        return;
++      }
++      conn = (HttpURLConnection) parsed.openConnection();
++      conn.setConnectTimeout(CONNECT_TIMEOUT_MS);
++      conn.setReadTimeout(READ_TIMEOUT_MS);
++      conn.setInstanceFollowRedirects(true);
++      int status = conn.getResponseCode();
++      if (status >= 200 && status < 300) {
++        is = conn.getInputStream();
++        ByteArrayOutputStream out = new ByteArrayOutputStream();
++        byte[] buf = new byte[8192];
++        int n;
++        int total = 0;
++        while ((n = is.read(buf)) != -1) {
++          total += n;
++          if (total > MAX_ARTWORK_BYTES) {
++            Log.w(TAG, "Artwork exceeds 4 MiB cap: %s", url);
++            out = null;
++            break;
++          }
++          out.write(buf, 0, n);
++        }
++        if (out != null && out.size() > 0) {
++          byte[] bytes = out.toByteArray();
++          bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.length);
++        }
++      }
+     } catch (IOException e) {
+       Log.e(TAG, "Could not download artwork %s", url, e);
+     } finally {
+-      try {
+-        if (conn != null) {
+-          conn.disconnect();
+-          conn = null;
+-        }
+-        if (is != null) {
++      if (is != null) {
++        try {
+           is.close();
+-          is = null;
+-        }
+-      } catch (Exception e) {
+-        Log.e(TAG, "Error closing connection for artwork", e);
++        } catch (IOException ignored) {}
++      }
++      if (conn != null) {
++        conn.disconnect();
+       }
+     }
+ 
+     bitmap = artworkLoader.cropTo16x9(bitmap);
+-    Log.i(TAG, "Artwork downloaded %s.", url);
+     artworkLoader.onDownloadFinished(Pair.create(url, bitmap));
+   }
+ }
+diff --git a/cobalt/android/apk/app/src/main/java/dev/cobalt/coat/BaseCobaltActivity.java b/cobalt/android/apk/app/src/main/java/dev/cobalt/coat/BaseCobaltActivity.java
+index 1f528f3a490..fdbed00acc8 100644
+--- a/cobalt/android/apk/app/src/main/java/dev/cobalt/coat/BaseCobaltActivity.java
++++ b/cobalt/android/apk/app/src/main/java/dev/cobalt/coat/BaseCobaltActivity.java
+@@ -100,13 +100,19 @@ public abstract class BaseCobaltActivity extends Activity {
+ 
+   @Override
+   protected void onStart() {
+-    getStarboardBridge().onActivityStart(this);
++    BaseStarboardBridge bridge = getStarboardBridge();
++    if (bridge != null) {
++      bridge.onActivityStart(this);
++    }
+     super.onStart();
+   }
+ 
+   @Override
+   protected void onStop() {
+-    getStarboardBridge().onActivityStop(this);
++    BaseStarboardBridge bridge = getStarboardBridge();
++    if (bridge != null) {
++      bridge.onActivityStop(this);
++    }
+     super.onStop();
+   }
+ 
+@@ -127,7 +133,8 @@ public abstract class BaseCobaltActivity extends Activity {
+ 
+   @Override
+   public boolean onSearchRequested() {
+-    return getStarboardBridge().onSearchRequested();
++    BaseStarboardBridge bridge = getStarboardBridge();
++    return bridge != null && bridge.onSearchRequested();
+   }
+ 
+   /** Returns true if the argument list contains an arg starting with argName. */
+@@ -230,15 +237,48 @@ public abstract class BaseCobaltActivity extends Activity {
+ 
+   @Override
+   protected void onNewIntent(Intent intent) {
+-    getStarboardBridge().handleDeepLink(getIntentUrlAsString(intent));
++    super.onNewIntent(intent);
++    setIntent(intent);
++    BaseStarboardBridge bridge = getStarboardBridge();
++    String deepLink = getIntentUrlAsString(intent);
++    if (bridge != null && !deepLink.isEmpty()) {
++      bridge.handleDeepLink(deepLink);
++    }
++    if (intent != null && intent.getData() != null) {
++      intent.setData(null);
++    }
+   }
+ 
+   /**
+-   * Returns the URL from an Intent as a string. This may be overridden for additional processing.
++   * Returns the URL from an Intent as a string, normalizing vnd.youtube: deep links.
+    */
+   protected String getIntentUrlAsString(Intent intent) {
++    if (intent == null) {
++      return "";
++    }
+     Uri intentUri = intent.getData();
+-    return (intentUri == null) ? "" : intentUri.toString();
++    if (intentUri == null) {
++      return "";
++    }
++    if ("vnd.youtube".equalsIgnoreCase(intentUri.getScheme())) {
++      String ssp = intentUri.getSchemeSpecificPart();
++      if (ssp != null) {
++        while (ssp.startsWith("/")) {
++          ssp = ssp.substring(1);
++        }
++        if (!ssp.isEmpty()) {
++          if (ssp.startsWith("watch?")) {
++            return "https://www.youtube.com/" + ssp;
++          }
++          int q = ssp.indexOf('?');
++          String videoId = (q >= 0) ? ssp.substring(0, q) : ssp;
++          String extra = (q >= 0) ? "&" + ssp.substring(q + 1) : "";
++          return "https://www.youtube.com/watch?v=" + videoId + extra;
++        }
++      }
++      return "";
++    }
++    return intentUri.toString();
+   }
+ 
+   /*
+diff --git a/cobalt/android/apk/app/src/main/java/dev/cobalt/coat/BaseStarboardBridge.java b/cobalt/android/apk/app/src/main/java/dev/cobalt/coat/BaseStarboardBridge.java
+index 3214b7b6f28..7a02b2f2ec2 100644
+--- a/cobalt/android/apk/app/src/main/java/dev/cobalt/coat/BaseStarboardBridge.java
++++ b/cobalt/android/apk/app/src/main/java/dev/cobalt/coat/BaseStarboardBridge.java
+@@ -1035,146 +1035,79 @@ public class BaseStarboardBridge {
+     }
+   }
+ 
+-  @CalledByNative
+-  protected boolean installAppFromURL(String url) {
+-    java.util.concurrent.ExecutorService executor = java.util.concurrent.Executors.newSingleThreadExecutor();
+-    android.os.Handler mainHandler = new android.os.Handler(android.os.Looper.getMainLooper());
+-    executor.execute(() -> {
+-      java.io.File apkFile = new java.io.File(mAppContext.getFilesDir(), "downloaded_app.apk");
+-      boolean success = false;
+-      try (java.io.InputStream in = new java.net.URL(url).openStream();
+-           java.io.OutputStream out = new java.io.FileOutputStream(apkFile)) {
+-        byte[] buffer = new byte[8192];
+-        int len;
+-        long total = 0;
+-        while ((len = in.read(buffer)) != -1) {
+-          out.write(buffer, 0, len);
+-          total += len;
+-        }
+-        out.flush();
+-        success = true;
+-      } catch (Exception e) {
+-      }
+-      if (success) {
+-        mainHandler.post(() -> {
+-          try {
+-            android.net.Uri contentUri = androidx.core.content.FileProvider.getUriForFile(
+-                mAppContext,
+-                mAppContext.getPackageName() + ".fileprovider",
+-                apkFile);
+-            android.content.Intent installIntent = new android.content.Intent(android.content.Intent.ACTION_VIEW);
+-            installIntent.setDataAndType(contentUri, "application/vnd.android.package-archive");
+-            installIntent.setFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION | android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
+-            Activity activity = mActivityHolder.get();
+-            if (activity != null) {
+-              activity.startActivity(installIntent);
+-            } else {
+-              mAppContext.startActivity(installIntent);
+-            }
+-          } catch (Exception e) {
+-          }
+-        });
+-      } else {
+-      }
+-      executor.shutdown();
+-    });
+-    return true;
+-  }
+-
+   @CalledByNative
+   protected String getVersion() {
+     try {
+       android.content.pm.PackageInfo packageInfo =
+           mAppContext.getPackageManager().getPackageInfo(mAppContext.getPackageName(), 0);
+-      return packageInfo.versionName;
++      return packageInfo.versionName != null ? packageInfo.versionName : "1.0.0";
+     } catch (android.content.pm.PackageManager.NameNotFoundException e) {
+       Log.e(TAG, "Failed to get package info", e);
+-      return "unknown";
++      return "1.0.0";
+     }
+   }
+ 
+   @CalledByNative
+   protected String getBrandAndModel() {
+-    return Settings.Global.getString(mAppContext.getContentResolver(), "device_name");
++    String deviceName = Settings.Global.getString(mAppContext.getContentResolver(), "device_name");
++    if (deviceName != null && !deviceName.isEmpty()) {
++      return deviceName;
++    }
++    return Build.BRAND + " " + Build.MODEL;
+   }
+ 
+   @CalledByNative
+   protected String getArchitecture() {
+-    return Build.SUPPORTED_ABIS[0];
++    if (Build.SUPPORTED_ABIS != null && Build.SUPPORTED_ABIS.length > 0) {
++      return Build.SUPPORTED_ABIS[0];
++    }
++    return "armeabi-v7a";
+   }
+ 
+   @CalledByNative
+-  protected void setFrameRate(float frameRate) {
+-    if (Build.VERSION.SDK_INT < 30) {
++  protected void enterPIP() {
++    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+       return;
+     }
+-
+     Activity activity = mActivityHolder.get();
+-    if (activity == null) {
++    if (activity == null || activity.isFinishing() || activity.isDestroyed()) {
+       return;
+     }
+-
+-    Display defaultDisplay = activity.getWindowManager().getDefaultDisplay();
+-    DisplayManager displayManager =
+-        (DisplayManager) mAppContext.getSystemService(Context.DISPLAY_SERVICE);
+-
+-    boolean canBeSeamless = false;
+-    int strategy = 1;
+-    if (Build.VERSION.SDK_INT >= 31) {
+-        float[] supportedRefreshRates = defaultDisplay.getMode().getAlternativeRefreshRates();
+-        for (float rate : supportedRefreshRates) {
+-          if (Math.abs(rate - frameRate) < 0.1f || isMultiple(rate, frameRate, 0.1f)) {
+-            canBeSeamless = true;
+-            break;
+-          }
+-        }
+-
+-        int contentPreference = displayManager.getMatchContentFrameRateUserPreference();
+-        if (contentPreference == DisplayManager.MATCH_CONTENT_FRAMERATE_NEVER) return;
+-        else if (contentPreference == DisplayManager.MATCH_CONTENT_FRAMERATE_SEAMLESSS_ONLY) {
+-          if (canBeSeamless) {
+-            strategy = Surface.CHANGE_FRAME_RATE_ONLY_IF_SEAMLESS;
+-          }
+-        } else if (contentPreference == DisplayManager.MATCH_CONTENT_FRAMERATE_ALWAYS) {
+-          strategy = Surface.CHANGE_FRAME_RATE_ALWAYS;
+-        } else {
+-          strategy = Surface.CHANGE_FRAME_RATE_ALWAYS;
+-        }
+-      }
+-
+-    if (activity instanceof CobaltActivity) {
+-      if (Build.VERSION.SDK_INT == 30) {
+-        ((CobaltActivity) activity).setFrameRate(frameRate, 0);
+-      } else if (Build.VERSION.SDK_INT >= 31) {
+-        ((CobaltActivity) activity).setFrameRate(frameRate, strategy);
+-      }
++    if (!activity.getPackageManager().hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)) {
++      return;
+     }
+-  }
+-
+-  @CalledByNative
+-  protected void enterPIP() {
+-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+-      Activity activity = mActivityHolder.get();
+-      if (activity.getPackageManager().hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)) {
+-        Rational aspectRatio = new Rational(1920, 1080);
+-            PictureInPictureParams params = new PictureInPictureParams.Builder()
+-                    .setAspectRatio(aspectRatio)
+-                    .build();
+-            Boolean result = activity.enterPictureInPictureMode(params);
++    activity.runOnUiThread(() -> {
++      if (activity.isFinishing() || activity.isDestroyed()) {
++        return;
+       }
+-    }
++      try {
++        PictureInPictureParams params =
++            new PictureInPictureParams.Builder().setAspectRatio(new Rational(16, 9)).build();
++        activity.enterPictureInPictureMode(params);
++      } catch (IllegalStateException e) {
++        Log.w(TAG, "Failed to enter PiP: " + e.getMessage());
++      }
++    });
+   }
+ 
+   @CalledByNative
+   protected boolean hasSystemFeature(String featureName) {
++    if (featureName == null || featureName.isEmpty()) {
++      return false;
++    }
+     return mAppContext.getPackageManager().hasSystemFeature(featureName);
+   }
+ 
+   @CalledByNative
+   protected void showAlertDialog(String title, String message) {
+     Activity activity = mActivityHolder.get();
+-    if (activity == null) return;
++    if (activity == null || activity.isFinishing() || activity.isDestroyed()) {
++      return;
++    }
+     activity.runOnUiThread(() -> {
++      if (activity.isFinishing() || activity.isDestroyed()) {
++        return;
++      }
+       new AlertDialog.Builder(activity)
+           .setTitle(title)
+           .setMessage(message)
+@@ -1183,12 +1116,6 @@ public class BaseStarboardBridge {
+     });
+   }
+ 
+-  private static boolean isMultiple(float refreshRate, float fps, float tolerance) {
+-    float ratio = refreshRate / fps;
+-    float nearestInt = Math.round(ratio);
+-    return Math.abs(ratio - nearestInt) < (tolerance / fps);
+-  }
+-
+   /** A wrapper of the android.util.Size class to be used by JNI. */
+   public static class Size {
+     private final int mWidth;
+diff --git a/cobalt/android/apk/app/src/main/java/dev/cobalt/coat/CobaltActivity.java b/cobalt/android/apk/app/src/main/java/dev/cobalt/coat/CobaltActivity.java
+index 381ed1b693b..cb5e67aec13 100644
+--- a/cobalt/android/apk/app/src/main/java/dev/cobalt/coat/CobaltActivity.java
++++ b/cobalt/android/apk/app/src/main/java/dev/cobalt/coat/CobaltActivity.java
+@@ -378,16 +378,30 @@ public abstract class CobaltActivity extends BaseCobaltActivity {
+     finish();
+   }
+ 
++  private static int normalizeTvKeyCode(int keyCode) {
++    if (keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER || keyCode == KeyEvent.KEYCODE_BUTTON_SELECT) {
++      return KeyEvent.KEYCODE_DPAD_CENTER;
++    }
++    return keyCode;
++  }
++
+   protected boolean dispatchKeyEventToIme(int keyCode, int action) {
++    return dispatchKeyEventToIme(keyCode, action, null);
++  }
++
++  protected boolean dispatchKeyEventToIme(int keyCode, int action, @Nullable KeyEvent sourceEvent) {
+     ImeAdapterImpl imeAdapter = getImeAdapterImpl();
+     if (imeAdapter == null) {
+       return false;
+     }
+ 
+-    // |KeyEvent| needs to be created with |downTime| and |eventTime| set. If they are not set the
+-    // app closes.
+-    long eventTime = SystemClock.uptimeMillis();
+-    return imeAdapter.dispatchKeyEvent(new KeyEvent(eventTime, eventTime, action, keyCode, 0));
++    int normalizedCode = normalizeTvKeyCode(keyCode);
++    long now = SystemClock.uptimeMillis();
++    long downTime = (sourceEvent != null && sourceEvent.getDownTime() > 0) ? sourceEvent.getDownTime() : now;
++    long eventTime = (sourceEvent != null && sourceEvent.getEventTime() > 0) ? sourceEvent.getEventTime() : now;
++    int repeatCount = (sourceEvent != null) ? sourceEvent.getRepeatCount() : 0;
++    return imeAdapter.dispatchKeyEvent(
++        new KeyEvent(downTime, eventTime, action, normalizedCode, repeatCount));
+   }
+ 
+   @Override
+@@ -395,23 +409,31 @@ public abstract class CobaltActivity extends BaseCobaltActivity {
+     if (keyCode == KeyEvent.KEYCODE_BACK) {
+       mPhysicalBackKeyPressed = true;
+     }
+-    // If input is a from a gamepad button, it shouldn't be dispatched to IME which incorrectly
+-    // consumes the event as a VKEY_UNKNOWN
+-    if (KeyEvent.isGamepadButton(keyCode) || keyCode == KeyEvent.KEYCODE_VOLUME_UP || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN || keyCode == KeyEvent.KEYCODE_VOLUME_MUTE || KeyboardUtils.isPartnerFallbackKey(keyCode)) {
++    if (KeyEvent.isGamepadButton(keyCode)
++        || keyCode == KeyEvent.KEYCODE_VOLUME_UP
++        || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN
++        || keyCode == KeyEvent.KEYCODE_VOLUME_MUTE
++        || KeyboardUtils.isPartnerFallbackKey(keyCode)) {
+       return super.onKeyDown(keyCode, event);
+     }
+-    return dispatchKeyEventToIme(keyCode, KeyEvent.ACTION_DOWN) || super.onKeyDown(keyCode, event);
++    return dispatchKeyEventToIme(keyCode, KeyEvent.ACTION_DOWN, event)
++        || super.onKeyDown(keyCode, event);
+   }
+ 
+   @Override
+   public boolean onKeyUp(int keyCode, KeyEvent event) {
+-    if (KeyEvent.isGamepadButton(keyCode) || keyCode == KeyEvent.KEYCODE_VOLUME_UP || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN || keyCode == KeyEvent.KEYCODE_VOLUME_MUTE || KeyboardUtils.isPartnerFallbackKey(keyCode)) {
++    if (KeyEvent.isGamepadButton(keyCode)
++        || keyCode == KeyEvent.KEYCODE_VOLUME_UP
++        || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN
++        || keyCode == KeyEvent.KEYCODE_VOLUME_MUTE
++        || KeyboardUtils.isPartnerFallbackKey(keyCode)) {
+       return super.onKeyUp(keyCode, event);
+     }
+     if (keyCode == KeyEvent.KEYCODE_BACK) {
+       mPhysicalBackKeyPressed = false;
+     }
+-    return dispatchKeyEventToIme(keyCode, KeyEvent.ACTION_UP) || super.onKeyUp(keyCode, event);
++    return dispatchKeyEventToIme(keyCode, KeyEvent.ACTION_UP, event)
++        || super.onKeyUp(keyCode, event);
+   }
+ 
+   // Initially copied from ContentShellActiviy.java
+@@ -517,6 +539,15 @@ public abstract class CobaltActivity extends BaseCobaltActivity {
+     }
+     StartupGuard.getInstance().setStartupMilestone(StartupGuard.ACTIVITY_ON_START);
+ 
++    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
++      View decor = getWindow().getDecorView();
++      if (decor != null) {
++        decor.setDefaultFocusHighlightEnabled(false);
++      }
++    }
++    if (getIntent() != null && getIntent().getData() != null) {
++      getIntent().setData(null);
++    }
+     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+       mBackInvokedCallback = OnBackInvokedHelper.register(this);
+     }
+@@ -564,13 +595,21 @@ public abstract class CobaltActivity extends BaseCobaltActivity {
+    * BootCompleteReceiver didn't trigger or if the app is started before boot completed.
+    */
+   private void startDIALServers() {
+-    try {
+-      DIALServer.getInstance().start(this);
+-      DiscoveryServer.getInstance().start(this);
+-      Log.i(TAG, "DIAL servers started");
+-    } catch (Exception e) {
+-      Log.e(TAG, "Failed to start DIAL servers: " + e.getMessage());
+-    }
++    final android.content.Context appContext = getApplicationContext();
++    Thread dialStarter =
++        new Thread(
++            () -> {
++              try {
++                DIALServer.getInstance().start(appContext);
++                DiscoveryServer.getInstance().start(appContext);
++                Log.i(TAG, "AstryxTube DIAL servers started");
++              } catch (Exception e) {
++                Log.e(TAG, "Failed to start DIAL servers: " + e.getMessage());
++              }
++            },
++            "AstryxDIALStart");
++    dialStarter.setDaemon(true);
++    dialStarter.start();
+   }
+ 
+   /**
+@@ -727,6 +766,9 @@ public abstract class CobaltActivity extends BaseCobaltActivity {
+ 
+   @Override
+   protected void onDestroy() {
++    StartupGuard.getInstance().disarm();
++    DIALServer.getInstance().stop();
++    DiscoveryServer.getInstance().stop();
+     unregisterNetworkRecoveryObserver();
+     if (isNvidiaShield()) {
+       unregisterDisplayListener();
+@@ -901,7 +943,14 @@ public abstract class CobaltActivity extends BaseCobaltActivity {
+   @Override
+   public void onRequestPermissionsResult(
+       int requestCode, String[] permissions, int[] grantResults) {
+-    getStarboardBridge().onRequestPermissionsResult(requestCode, permissions, grantResults);
++    super.onRequestPermissionsResult(requestCode, permissions, grantResults);
++    if (mWindowAndroid != null) {
++      mWindowAndroid.handlePermissionResult(requestCode, permissions, grantResults);
++    }
++    StarboardBridge bridge = getStarboardBridge();
++    if (bridge != null) {
++      bridge.onRequestPermissionsResult(requestCode, permissions, grantResults);
++    }
+   }
+ 
+   public void resetVideoSurface() {
+@@ -929,7 +978,13 @@ public abstract class CobaltActivity extends BaseCobaltActivity {
+         new Runnable() {
+           @Override
+           public void run() {
++            if (mVideoSurfaceView == null) {
++              return;
++            }
+             LayoutParams layoutParams = mVideoSurfaceView.getLayoutParams();
++            if (layoutParams == null) {
++              return;
++            }
+             // Since mVideoSurfaceView is added directly to the Activity's content view, which is a
+             // FrameLayout, we expect its layout params to become FrameLayout.LayoutParams.
+             if (layoutParams instanceof FrameLayout.LayoutParams frameLayoutParams) {
+@@ -953,10 +1008,13 @@ public abstract class CobaltActivity extends BaseCobaltActivity {
+   }
+ 
+   private void createNewSurfaceView() {
+-    if (mIsCobaltUsingAndroidOverlay) {
++    if (mIsCobaltUsingAndroidOverlay || mVideoSurfaceView == null) {
+       return;
+     }
+     ViewParent parent = mVideoSurfaceView.getParent();
++    if (parent == null) {
++      return;
++    }
+     if (parent instanceof FrameLayout frameLayout) {
+       int index = frameLayout.indexOfChild(mVideoSurfaceView);
+       frameLayout.removeView(mVideoSurfaceView);
+@@ -1111,9 +1169,15 @@ public abstract class CobaltActivity extends BaseCobaltActivity {
+           @Override
+           public void run() {
+             Surface videoSurface = VideoSurfaceView.getCurrentSurface();
+-            if (Build.VERSION.SDK_INT == 30) videoSurface.setFrameRate(frameRate, Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE);
+-            else if (Build.VERSION.SDK_INT >= 31)
+-              videoSurface.setFrameRate(frameRate, Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE, strategy);
++            if (videoSurface == null || !videoSurface.isValid()) {
++              return;
++            }
++            if (Build.VERSION.SDK_INT == 30) {
++              videoSurface.setFrameRate(frameRate, Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE);
++            } else if (Build.VERSION.SDK_INT >= 31) {
++              videoSurface.setFrameRate(
++                  frameRate, Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE, strategy);
++            }
+           }
+         };
+ 
+diff --git a/cobalt/android/apk/app/src/main/java/dev/cobalt/coat/FontUtil.java b/cobalt/android/apk/app/src/main/java/dev/cobalt/coat/FontUtil.java
+index aa00d6fb41a..5a4d4ea0b29 100644
+--- a/cobalt/android/apk/app/src/main/java/dev/cobalt/coat/FontUtil.java
++++ b/cobalt/android/apk/app/src/main/java/dev/cobalt/coat/FontUtil.java
+@@ -55,12 +55,17 @@ public class FontUtil {
+       if (targetFile.exists() && targetFile.length() == is.available()) {
+         return;
+       }
+-      try (FileOutputStream fos = new FileOutputStream(targetFile)) {
++      File tempFile = new File(storageDir, fileName + ".tmp");
++      try (FileOutputStream fos = new FileOutputStream(tempFile)) {
+         byte[] buf = new byte[8192];
+         int len;
+         while ((len = is.read(buf)) != -1) {
+           fos.write(buf, 0, len);
+         }
++        fos.getFD().sync();
++      }
++      if (!tempFile.renameTo(targetFile)) {
++        tempFile.delete();
+       }
+     } catch (IOException e) {
+       Log.e(TAG, "Failed copying asset: " + asset, e);
+diff --git a/cobalt/android/apk/app/src/main/java/dev/cobalt/coat/VolumeStateReceiver.java b/cobalt/android/apk/app/src/main/java/dev/cobalt/coat/VolumeStateReceiver.java
+index f4389074540..ab7c9b93e8b 100644
+--- a/cobalt/android/apk/app/src/main/java/dev/cobalt/coat/VolumeStateReceiver.java
++++ b/cobalt/android/apk/app/src/main/java/dev/cobalt/coat/VolumeStateReceiver.java
+@@ -6,24 +6,28 @@ import android.content.BroadcastReceiver;
+ import android.content.Context;
+ import android.content.Intent;
+ import android.content.IntentFilter;
++import android.media.AudioManager;
+ import android.os.SystemClock;
+ import android.view.KeyEvent;
+ import org.chromium.base.Log;
+ import org.chromium.content.browser.input.ImeAdapterImpl;
+ import org.chromium.content_public.browser.WebContents;
+ 
+-/** VolumeStateReceiver monitors Android media broadcast to capture volume button events. */
++/** VolumeStateReceiver monitors Android STREAM_MUSIC volume broadcasts. */
+ final class VolumeStateReceiver extends BroadcastReceiver {
+ 
+   public static final String VOLUME_CHANGED_ACTION = "android.media.VOLUME_CHANGED_ACTION";
++  public static final String EXTRA_VOLUME_STREAM_TYPE = "android.media.EXTRA_VOLUME_STREAM_TYPE";
+   public static final String EXTRA_VOLUME_STREAM_VALUE = "android.media.EXTRA_VOLUME_STREAM_VALUE";
+   public static final String EXTRA_PREV_VOLUME_STREAM_VALUE =
+       "android.media.EXTRA_PREV_VOLUME_STREAM_VALUE";
+-
+   public static final String STREAM_MUTE_CHANGED_ACTION =
+       "android.media.STREAM_MUTE_CHANGED_ACTION";
++  public static final String EXTRA_STREAM_VOLUME_MUTED =
++      "android.media.EXTRA_STREAM_VOLUME_MUTED";
+ 
+   private WebContents mWebContents;
++  private Boolean mLastMuted;
+ 
+   VolumeStateReceiver(Context appContext) {
+     IntentFilter filter = new IntentFilter();
+@@ -52,16 +56,34 @@ final class VolumeStateReceiver extends BroadcastReceiver {
+ 
+   @Override
+   public void onReceive(Context context, Intent intent) {
+-    if (intent.getAction().equals(VOLUME_CHANGED_ACTION)) {
++    if (intent == null) {
++      return;
++    }
++    String action = intent.getAction();
++    if (action == null) {
++      return;
++    }
++    int streamType = intent.getIntExtra(EXTRA_VOLUME_STREAM_TYPE, AudioManager.STREAM_MUSIC);
++    if (streamType != AudioManager.STREAM_MUSIC) {
++      return;
++    }
++
++    if (VOLUME_CHANGED_ACTION.equals(action)) {
+       int newVolume = intent.getIntExtra(EXTRA_VOLUME_STREAM_VALUE, 0);
+       int oldVolume = intent.getIntExtra(EXTRA_PREV_VOLUME_STREAM_VALUE, 0);
+-
+       int volumeDelta = newVolume - oldVolume;
+-      Log.d(TAG, "VolumeStateReceiver capture volume changed, volumeDelta:" + volumeDelta);
+-      int keyCode = volumeDelta > 0 ? KeyEvent.KEYCODE_VOLUME_UP : KeyEvent.KEYCODE_VOLUME_DOWN;
+-      dispatchKeyDownEvent(keyCode);
+-    } else if (intent.getAction().equals(STREAM_MUTE_CHANGED_ACTION)) {
+-      Log.d(TAG, "VolumeStateReceiver capture mute changed.");
++      if (volumeDelta == 0) {
++        return;
++      }
++      Log.d(TAG, "VolumeStateReceiver STREAM_MUSIC delta:" + volumeDelta);
++      dispatchKeyDownEvent(volumeDelta > 0 ? KeyEvent.KEYCODE_VOLUME_UP : KeyEvent.KEYCODE_VOLUME_DOWN);
++    } else if (STREAM_MUTE_CHANGED_ACTION.equals(action)) {
++      boolean isMuted = intent.getBooleanExtra(EXTRA_STREAM_VOLUME_MUTED, false);
++      if (mLastMuted != null && mLastMuted == isMuted) {
++        return;
++      }
++      mLastMuted = isMuted;
++      Log.d(TAG, "VolumeStateReceiver STREAM_MUSIC muted:" + isMuted);
+       dispatchKeyDownEvent(KeyEvent.KEYCODE_VOLUME_MUTE);
+     }
+   }
+diff --git a/cobalt/android/apk/app/src/main/java/dev/cobalt/dial/DIALServer.java b/cobalt/android/apk/app/src/main/java/dev/cobalt/dial/DIALServer.java
+index 2f344214b7d..82b8a71671d 100644
+--- a/cobalt/android/apk/app/src/main/java/dev/cobalt/dial/DIALServer.java
++++ b/cobalt/android/apk/app/src/main/java/dev/cobalt/dial/DIALServer.java
+@@ -1,17 +1,3 @@
+-// Copyright 2026 Reis Can (reisxd). All Rights Reserved.
+-//
+-// Licensed under the Apache License, Version 2.0 (the "License");
+-// you may not use this file except in compliance with the License.
+-// You may obtain a copy of the License at
+-//
+-//     http://www.apache.org/licenses/LICENSE-2.0
+-//
+-// Unless required by applicable law or agreed to in writing, software
+-// distributed under the License is distributed on an "AS IS" BASIS,
+-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+-// See the License for the specific language governing permissions and
+-// limitations under the License.
+-
+ package dev.cobalt.dial;
+ 
+ import android.app.ActivityManager;
+@@ -23,22 +9,33 @@ import java.io.BufferedWriter;
+ import java.io.IOException;
+ import java.io.InputStreamReader;
+ import java.io.OutputStreamWriter;
++import java.net.InetAddress;
++import java.net.InetSocketAddress;
+ import java.net.ServerSocket;
+ import java.net.Socket;
+ import java.net.URLDecoder;
+ import java.nio.charset.StandardCharsets;
+ import java.security.MessageDigest;
+ import java.util.HashMap;
++import java.util.Locale;
+ import java.util.Map;
++import java.util.concurrent.ExecutorService;
++import java.util.concurrent.Executors;
+ 
+ public class DIALServer {
+   private static final String TAG = "DIALServer";
+   private static final int DIAL_PORT = 8012;
++  private static final int CLIENT_SOCKET_TIMEOUT_MS = 5000;
++  private static final int MAX_BODY_CHARS = 65536;
++  private static final int MAX_HEADER_LINES = 64;
++  private static final int WORKER_THREADS = 4;
+   private static final String DIAL_PATH = "/apps/youtube";
+-  private static final String DIAL_XML_PATH = "/dd.xml"; 
++  private static final String DIAL_XML_PATH = "/dd.xml";
++
+   private static DIALServer sInstance;
+   private ServerSocket mServerSocket;
+   private Thread mServerThread;
++  private ExecutorService mExecutor;
+   private Context mContext;
+   private volatile boolean mIsRunning = false;
+   private volatile String mLastAdditionalData = "";
+@@ -52,60 +49,64 @@ public class DIALServer {
+     return sInstance;
+   }
+ 
+-  /**
+-   * Starts the HTTP DIAL server.
+-   */
+   public synchronized void start(Context context) throws IOException {
+     if (mIsRunning) {
+       return;
+     }
+ 
+-    mContext = context;
++    mContext = context != null ? context.getApplicationContext() : null;
+ 
+     try {
+-      mServerSocket = new ServerSocket(DIAL_PORT);
++      mServerSocket = new ServerSocket();
++      mServerSocket.setReuseAddress(true);
++      mServerSocket.bind(new InetSocketAddress(DIAL_PORT));
++      mExecutor = Executors.newFixedThreadPool(WORKER_THREADS);
+       mIsRunning = true;
+-        mServerThread = new Thread(new ServerRunnable());
+-        mServerThread.setName("DIALServerThread");
+-        mServerThread.start();
++      mServerThread = new Thread(new ServerRunnable(), "AstryxDIALServer");
++      mServerThread.setDaemon(true);
++      mServerThread.start();
+     } catch (IOException e) {
+-        mIsRunning = false;
++      mIsRunning = false;
++      if (mServerSocket != null) {
++        try {
++          mServerSocket.close();
++        } catch (IOException ignored) {}
++        mServerSocket = null;
++      }
++      if (mExecutor != null) {
++        mExecutor.shutdownNow();
++        mExecutor = null;
++      }
+       throw e;
+     }
+   }
+ 
+-  /**
+-   * Stops the HTTP DIAL server.
+-   */
+   public synchronized void stop() {
+     mIsRunning = false;
+     if (mServerSocket != null) {
+       try {
+         mServerSocket.close();
+-      } catch (IOException e) {
+-      }
++      } catch (IOException ignored) {}
++      mServerSocket = null;
++    }
++    if (mExecutor != null) {
++      mExecutor.shutdownNow();
++      mExecutor = null;
+     }
+     if (mServerThread != null) {
+       try {
+-        mServerThread.join(2000);
++        mServerThread.join(1500);
+       } catch (InterruptedException e) {
+-        Log.w(TAG, "Interrupted waiting for server thread: " + e.getMessage());
++        Thread.currentThread().interrupt();
+       }
++      mServerThread = null;
+     }
+   }
+ 
+-  /**
+-   * Checks if the server is currently running.
+-   */
+   public synchronized boolean isRunning() {
+     return mIsRunning;
+   }
+ 
+-  /**
+-   * Generates the XML device descriptor response with the specified state and additionalData.
+-   * @param additionalData XML string to include in additionalData element (can be null/empty)
+-   * @param state the current state (running/paused/stopped)
+-   */
+   private String generateDeviceDescriptor(String additionalData, String state) {
+     StringBuilder xml = new StringBuilder();
+     xml.append("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
+@@ -114,21 +115,16 @@ public class DIALServer {
+     xml.append("  <options allowStop=\"true\"/>\n");
+     xml.append("  <state>").append(state != null ? state : "stopped").append("</state>\n");
+     xml.append("  <additionalData>");
+-    
+     if (additionalData != null && !additionalData.isEmpty()) {
+       xml.append(additionalData);
+     } else {
+       xml.append(" ");
+     }
+-    
+     xml.append("</additionalData>\n");
+     xml.append("</service>\n");
+     return xml.toString();
+   }
+ 
+-  /**
+-   * Generates the dd.xml device descriptor used by discovery clients.
+-   */
+   private String generateDdXml() {
+     String friendlyName = getFriendlyName(mContext);
+     String udn = getDialUdn(mContext);
+@@ -141,8 +137,8 @@ public class DIALServer {
+         + "<device>\n"
+         + "<deviceType>urn:schemas-upnp-org:device:tvdevice:1</deviceType>\n"
+         + "<friendlyName>" + escapeXml(friendlyName) + "</friendlyName>\n"
+-        + "<manufacturer/>\n"
+-        + "<modelName/>\n"
++        + "<manufacturer>AstryxTV</manufacturer>\n"
++        + "<modelName>AstryxTube</modelName>\n"
+         + "<UDN>uuid:" + udn + "</UDN>\n"
+         + "</device>\n"
+         + "</root>\n";
+@@ -154,9 +150,9 @@ public class DIALServer {
+       deviceName = Settings.Global.getString(context.getContentResolver(), "device_name");
+     }
+     if (deviceName == null || deviceName.isEmpty()) {
+-      return "TizenTube";
++      return "AstryxTube";
+     }
+-    return "TizenTube (" + deviceName + ")";
++    return "AstryxTube (" + deviceName + ")";
+   }
+ 
+   public static String getDialUdn(Context context) {
+@@ -165,21 +161,22 @@ public class DIALServer {
+ 
+   private static String getPlatformUuidSeed(Context context) {
+     if (context == null) {
+-      return "unknown";
++      return "astryxtube-unknown";
+     }
+-    String androidId = Settings.Secure.getString(context.getContentResolver(), Settings.Secure.ANDROID_ID);
++    String androidId =
++        Settings.Secure.getString(context.getContentResolver(), Settings.Secure.ANDROID_ID);
+     if (androidId != null && !androidId.isEmpty()) {
+-      return androidId;
++      return "astryxtube-" + androidId;
+     }
+     String deviceName = Settings.Global.getString(context.getContentResolver(), "device_name");
+     if (deviceName != null && !deviceName.isEmpty()) {
+-      return deviceName;
++      return "astryxtube-" + deviceName;
+     }
+     return context.getPackageName();
+   }
+ 
+   public static String generateDialUuid(String platformUuid) {
+-    final String secret = "v=8FpigqfcvlM";
++    final String secret = "astryxtube-dial-v1";
+     try {
+       MessageDigest digest = MessageDigest.getInstance("SHA-1");
+       digest.update(secret.getBytes(StandardCharsets.UTF_8));
+@@ -191,6 +188,7 @@ public class DIALServer {
+       }
+ 
+       return String.format(
++          Locale.US,
+           "%02x%02x%02x%02x-%02x%02x-%02x%02x%02x%02x",
+           mdValue[0] & 0xff,
+           mdValue[1] & 0xff,
+@@ -204,14 +202,10 @@ public class DIALServer {
+           mdValue[9] & 0xff);
+     } catch (Exception e) {
+       Log.w(TAG, "Failed to generate DIAL UUID: " + e.getMessage());
+-      return "549ad5e1-6dab-e15095a9";
++      return "a57249e1-6dab-e15095a9";
+     }
+   }
+ 
+-  /**
+-   * Determines the current state of the YouTube app.
+-   * Returns "running" if app is in foreground, "paused" if in background, "stopped" if not running.
+-   */
+   private String getYouTubeAppState() {
+     if (mContext == null) {
+       return "stopped";
+@@ -221,25 +215,21 @@ public class DIALServer {
+       if (appPackageName == null || appPackageName.isEmpty()) {
+         return "stopped";
+       }
+-
+-      ActivityManager activityManager = (ActivityManager) mContext.getSystemService(Context.ACTIVITY_SERVICE);
++      ActivityManager activityManager =
++          (ActivityManager) mContext.getSystemService(Context.ACTIVITY_SERVICE);
+       if (activityManager == null) {
+         return "stopped";
+       }
+-      // Check running tasks to see if YouTube is in foreground
+       java.util.List<ActivityManager.RunningTaskInfo> tasks = activityManager.getRunningTasks(1);
+-      if (!tasks.isEmpty()) {
++      if (tasks != null && !tasks.isEmpty()) {
+         ActivityManager.RunningTaskInfo topTask = tasks.get(0);
+-        if (topTask.topActivity != null) {
+-          String topPkgName = topTask.topActivity.getPackageName();
+-          // Check if the current app is in foreground.
+-          if (appPackageName.equals(topPkgName)) {
+-            return "running";
+-          }
++        if (topTask.topActivity != null
++            && appPackageName.equals(topTask.topActivity.getPackageName())) {
++          return "running";
+         }
+       }
+-      // Check if the current app is running in background.
+-      java.util.List<ActivityManager.RunningAppProcessInfo> processes = activityManager.getRunningAppProcesses();
++      java.util.List<ActivityManager.RunningAppProcessInfo> processes =
++          activityManager.getRunningAppProcesses();
+       if (processes != null) {
+         for (ActivityManager.RunningAppProcessInfo proc : processes) {
+           if (proc.pkgList != null) {
+@@ -252,65 +242,96 @@ public class DIALServer {
+         }
+       }
+     } catch (Exception e) {
+-      Log.w(TAG, "Failed to determine YouTube app state: " + e.getMessage());
++      Log.w(TAG, "Failed to determine app state: " + e.getMessage());
+     }
+     return "stopped";
+   }
+ 
+-  /**
+-   * Converts all form parameters into XML format for use as additionalData.
+-   * Each parameter becomes an XML element: <paramName>paramValue</paramName>
+-   */
+-  private String buildAdditionalDataXml(java.util.Map<String, String> params) {
++  private String buildAdditionalDataXml(Map<String, String> params) {
+     StringBuilder xml = new StringBuilder();
+-    for (java.util.Map.Entry<String, String> entry : params.entrySet()) {
++    for (Map.Entry<String, String> entry : params.entrySet()) {
+       String key = entry.getKey();
+       String value = entry.getValue();
+-      // Replace non-XML-safe characters in tag names (e.g., hyphens with underscores)
++      if (key == null || key.isEmpty()) {
++        continue;
++      }
+       String tagName = key.replaceAll("[^a-zA-Z0-9_]", "_");
++      if (tagName.isEmpty() || Character.isDigit(tagName.charAt(0))) {
++        tagName = "_" + tagName;
++      }
+       xml.append("<").append(tagName).append(">");
+-      xml.append(escapeXml(value));
++      xml.append(escapeXml(value != null ? value : ""));
+       xml.append("</").append(tagName).append(">\n");
+     }
+     return xml.toString();
+   }
+ 
+-  /**
+-   * Escapes XML special characters.
+-   */
+   private static String escapeXml(String input) {
+-    return input.replace("&", "&amp;")
++    if (input == null) {
++      return "";
++    }
++    return input
++        .replace("&", "&amp;")
+         .replace("<", "&lt;")
+         .replace(">", "&gt;")
+         .replace("\"", "&quot;")
+         .replace("'", "&apos;");
+   }
+ 
+-  /**
+-   * Checks if the request is from the local device.
+-   */
+   private static boolean isLocalRequest(Socket clientSocket) {
+-    String remoteAddress = clientSocket.getInetAddress().getHostAddress();
+-    android.util.Log.v(TAG, "Checking if request is local - remoteAddress=" + remoteAddress);
+-    // Check if the client is from localhost or loopback
+-    if ("127.0.0.1".equals(remoteAddress) || "::1".equals(remoteAddress)) {
++    InetAddress addr = clientSocket.getInetAddress();
++    if (addr == null) {
++      return false;
++    }
++    if (addr.isLoopbackAddress() || addr.isSiteLocalAddress() || addr.isLinkLocalAddress()) {
++      return true;
++    }
++    String host = addr.getHostAddress();
++    if (host == null) {
++      return false;
++    }
++    if (host.startsWith("::ffff:")) {
++      host = host.substring(7);
++    }
++    if ("127.0.0.1".equals(host) || "::1".equals(host)) {
+       return true;
+     }
+-    // Check for private IP address ranges
+-    if (remoteAddress.startsWith("192.168.") || remoteAddress.startsWith("10.") ||
+-        remoteAddress.startsWith("172.")) {
++    if (host.startsWith("10.") || host.startsWith("192.168.")) {
+       return true;
+     }
++    if (host.startsWith("172.")) {
++      String[] octets = host.split("\\.");
++      if (octets.length == 4) {
++        try {
++          int second = Integer.parseInt(octets[1]);
++          return second >= 16 && second <= 31;
++        } catch (NumberFormatException ignored) {
++          return false;
++        }
++      }
++    }
+     return false;
+   }
+ 
+-  /**
+-   * Parses HTTP request line and body.
+-   */
++  private static String allowedCorsOrigin(String requestOrigin) {
++    if (requestOrigin == null || requestOrigin.isEmpty()) {
++      return null;
++    }
++    String lower = requestOrigin.toLowerCase(Locale.US);
++    if ("https://www.youtube.com".equals(lower)
++        || "https://youtube.com".equals(lower)
++        || lower.startsWith("http://localhost:")
++        || lower.startsWith("http://127.0.0.1:")) {
++      return requestOrigin;
++    }
++    return null;
++  }
++
+   private static class HttpRequest {
+     String method;
+     String rawRequestLine;
+     String path;
++    String origin;
+     Map<String, String> params = new HashMap<>();
+     int contentLength = 0;
+ 
+@@ -321,59 +342,60 @@ public class DIALServer {
+         return null;
+       }
+ 
+-      // Preserve raw request line for debugging
+       request.rawRequestLine = line;
+-
+       String[] parts = line.split(" ");
+       if (parts.length < 2) {
+         return null;
+       }
+ 
+       request.method = parts[0];
+-
+-      // Normalize the path: handle absolute URLs in the request line, strip query
+-      // string, and remove trailing slash (unless path is just "/").
+       String rawPath = parts[1];
+-      try {
+-        if (rawPath.startsWith("http://") || rawPath.startsWith("https://")) {
+-          int idx = rawPath.indexOf('/', rawPath.indexOf("://") + 3);
+-          rawPath = (idx != -1) ? rawPath.substring(idx) : "/";
+-        }
+-      } catch (Exception e) {
+-        Log.w(TAG, "Failed to normalize request URL: " + e.getMessage());
++      if (rawPath.startsWith("http://") || rawPath.startsWith("https://")) {
++        int idx = rawPath.indexOf('/', rawPath.indexOf("://") + 3);
++        rawPath = (idx != -1) ? rawPath.substring(idx) : "/";
+       }
+-
+-      // Strip query string
+       int qIdx = rawPath.indexOf('?');
+       if (qIdx != -1) {
+         rawPath = rawPath.substring(0, qIdx);
+       }
+-
+-      // Remove trailing slash for consistent matching
+       if (rawPath.endsWith("/") && rawPath.length() > 1) {
+         rawPath = rawPath.substring(0, rawPath.length() - 1);
+       }
+-
+       request.path = rawPath;
+ 
+-      // Parse headers
++      int headerCount = 0;
+       while ((line = reader.readLine()) != null && !line.isEmpty()) {
+-        if (line.toLowerCase().startsWith("content-length:")) {
++        if (++headerCount > MAX_HEADER_LINES) {
++          return null;
++        }
++        String lower = line.toLowerCase(Locale.US);
++        if (lower.startsWith("content-length:")) {
+           try {
+-            request.contentLength = Integer.parseInt(line.substring(15).trim());
++            int parsed = Integer.parseInt(line.substring(15).trim());
++            if (parsed < 0 || parsed > MAX_BODY_CHARS) {
++              return null;
++            }
++            request.contentLength = parsed;
+           } catch (NumberFormatException e) {
+-            Log.w(TAG, "Invalid content-length: " + line);
++            return null;
+           }
++        } else if (lower.startsWith("origin:")) {
++          request.origin = line.substring(7).trim();
+         }
+       }
+ 
+-      // Read body if present
+       if (request.contentLength > 0) {
+         char[] bodyChars = new char[request.contentLength];
+-        int bytesRead = reader.read(bodyChars);
+-        if (bytesRead > 0) {
+-          String body = new String(bodyChars, 0, bytesRead);
+-          request.parseFormData(body);
++        int totalRead = 0;
++        while (totalRead < request.contentLength) {
++          int n = reader.read(bodyChars, totalRead, request.contentLength - totalRead);
++          if (n == -1) {
++            break;
++          }
++          totalRead += n;
++        }
++        if (totalRead > 0) {
++          request.parseFormData(new String(bodyChars, 0, totalRead));
+         }
+       }
+ 
+@@ -384,14 +406,14 @@ public class DIALServer {
+       if (body == null || body.isEmpty()) {
+         return;
+       }
+-
+       try {
+         String[] pairs = body.split("&");
+         for (String pair : pairs) {
+-          int idx = pair.indexOf("=");
++          int idx = pair.indexOf('=');
+           if (idx > 0) {
+             String key = URLDecoder.decode(pair.substring(0, idx), StandardCharsets.UTF_8.name());
+-            String value = URLDecoder.decode(pair.substring(idx + 1), StandardCharsets.UTF_8.name());
++            String value =
++                URLDecoder.decode(pair.substring(idx + 1), StandardCharsets.UTF_8.name());
+             params.put(key, value);
+           }
+         }
+@@ -401,9 +423,6 @@ public class DIALServer {
+     }
+   }
+ 
+-  /**
+-   * Server runnable that handles incoming connections.
+-   */
+   private class ServerRunnable implements Runnable {
+     @Override
+     public void run() {
+@@ -414,24 +433,27 @@ public class DIALServer {
+             clientSocket.close();
+             break;
+           }
+-
+-          // Handle connection in a separate thread
+-          new Thread(new ConnectionHandler(clientSocket)).start();
++          if (!isLocalRequest(clientSocket)) {
++            clientSocket.close();
++            continue;
++          }
++          ExecutorService exec = mExecutor;
++          if (exec != null && !exec.isShutdown()) {
++            exec.execute(new ConnectionHandler(clientSocket));
++          } else {
++            clientSocket.close();
++          }
+         } catch (IOException e) {
+           if (mIsRunning) {
+-            Log.e(TAG, "Error accepting connection: " + e.getMessage());
++            Log.e(TAG, "Error accepting DIAL connection: " + e.getMessage());
+           }
+         }
+       }
+-      Log.d(TAG, "Server thread exiting");
+     }
+   }
+ 
+-  /**
+-   * Handles individual client connections.
+-   */
+   private class ConnectionHandler implements Runnable {
+-    private Socket mClientSocket;
++    private final Socket mClientSocket;
+ 
+     ConnectionHandler(Socket socket) {
+       mClientSocket = socket;
+@@ -440,141 +462,113 @@ public class DIALServer {
+     @Override
+     public void run() {
+       try {
+-        BufferedReader reader = new BufferedReader(
+-            new InputStreamReader(mClientSocket.getInputStream(), StandardCharsets.UTF_8));
+-        BufferedWriter writer = new BufferedWriter(
+-            new OutputStreamWriter(mClientSocket.getOutputStream(), StandardCharsets.UTF_8));
++        mClientSocket.setSoTimeout(CLIENT_SOCKET_TIMEOUT_MS);
++        BufferedReader reader =
++            new BufferedReader(
++                new InputStreamReader(mClientSocket.getInputStream(), StandardCharsets.UTF_8));
++        BufferedWriter writer =
++            new BufferedWriter(
++                new OutputStreamWriter(mClientSocket.getOutputStream(), StandardCharsets.UTF_8));
+ 
+         HttpRequest request = HttpRequest.parse(reader);
+         if (request == null) {
+-          sendResponse(writer, 400, "Bad Request", "");
++          sendResponse(writer, 400, "Bad Request", "", null);
+           return;
+         }
+ 
+-        String clientIp = mClientSocket.getInetAddress().getHostAddress();
+-        Log.i(TAG, "Connection from " + clientIp + " - raw=" + request.rawRequestLine + " normalized=" + request.path);
+-
+-        if (request.path.toLowerCase().startsWith("/apps") && !request.path.equalsIgnoreCase(DIAL_PATH)) {
++        if ("OPTIONS".equalsIgnoreCase(request.method)) {
++          sendOptionsResponse(writer, request.origin);
++        } else if (request.path.toLowerCase(Locale.US).startsWith("/apps")
++            && !request.path.equalsIgnoreCase(DIAL_PATH)) {
+           sendRedirect(writer, "/apps/YouTube");
+         } else if (request.path.equalsIgnoreCase(DIAL_XML_PATH)) {
+           if ("GET".equalsIgnoreCase(request.method)) {
+-            sendResponse(writer, 200, "OK", generateDdXml());
++            sendResponse(writer, 200, "OK", generateDdXml(), request.origin);
+           } else {
+-            sendResponse(writer, 405, "Method Not Allowed", "");
++            sendResponse(writer, 405, "Method Not Allowed", "", request.origin);
+           }
+         } else if (request.path.equalsIgnoreCase(DIAL_PATH)) {
+           if ("GET".equalsIgnoreCase(request.method)) {
+-            handleGetRequest(writer);
++            String xml = generateDeviceDescriptor(mLastAdditionalData, getYouTubeAppState());
++            sendResponse(writer, 200, "OK", xml, request.origin);
+           } else if ("POST".equalsIgnoreCase(request.method)) {
+-            // POST only allowed on /apps/YouTube, not on /dial.xml
+-            if (request.path.equalsIgnoreCase(DIAL_PATH)) {
+-              handlePostRequest(writer, request);
+-            } else {
+-              sendResponse(writer, 405, "Method Not Allowed", "");
+-            }
++            handlePostRequest(writer, request);
+           } else {
+-            sendResponse(writer, 405, "Method Not Allowed", "");
++            sendResponse(writer, 405, "Method Not Allowed", "", request.origin);
+           }
+         } else {
+-          String diag = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n" +
+-              "<diagnostic>\n" +
+-              "  <message>Not Found</message>\n" +
+-              "  <clientIp>" + escapeXml(clientIp) + "</clientIp>\n" +
+-              "  <rawRequestLine>" + escapeXml(request.rawRequestLine) + "</rawRequestLine>\n" +
+-              "  <normalizedPath>" + escapeXml(request.path) + "</normalizedPath>\n" +
+-              "</diagnostic>\n";
+-          sendResponse(writer, 404, "Not Found", diag);
++          sendResponse(writer, 404, "Not Found", "", request.origin);
+         }
+ 
+-        writer.close();
+-        reader.close();
++        writer.flush();
+       } catch (IOException e) {
+-        Log.e(TAG, "Error handling connection: " + e.getMessage());
++        Log.w(TAG, "DIAL connection error: " + e.getMessage());
+       } finally {
+         try {
+           mClientSocket.close();
+-        } catch (IOException e) {
+-          Log.e(TAG, "Error closing client socket: " + e.getMessage());
+-        }
++        } catch (IOException ignored) {}
+       }
+     }
+ 
+-    private void handleGetRequest(BufferedWriter writer) throws IOException {
+-      String state = getYouTubeAppState();
+-      // Return the last additionalData from a POST request, if any
+-      String xml = generateDeviceDescriptor(mLastAdditionalData, state);
+-      sendResponse(writer, 200, "OK", xml);
+-      Log.d(TAG, "GET /apps/YouTube responded with device descriptor (state=" + state + ")");
+-    }
+-
+     private void handlePostRequest(BufferedWriter writer, HttpRequest request) throws IOException {
+-      // Check if request is from local network
+-      if (!isLocalRequest(mClientSocket)) {
+-        Log.w(TAG, "Rejecting request from non-local address: " +
+-            mClientSocket.getInetAddress().getHostAddress());
+-        sendResponse(writer, 403, "Forbidden", "");
+-        return;
+-      }
+-
+-      // Check for yumi parameter (indicates YouTube origin)
++      String state = getYouTubeAppState();
+       if (request.params.containsKey("yumi")) {
+-        // This is from YouTube itself - convert all params to XML format as additionalData
+-        Log.i(TAG, "Received YouTube launch request with yumi parameter");
+         String additionalDataXml = buildAdditionalDataXml(request.params);
+-        mLastAdditionalData = additionalDataXml; // Store for future GET requests
+-        String state = getYouTubeAppState();
+-        String response = generateDeviceDescriptor(additionalDataXml, state);
+-        sendResponse(writer, 200, "OK", response);
++        mLastAdditionalData = additionalDataXml;
++        sendResponse(
++            writer, 200, "OK", generateDeviceDescriptor(additionalDataXml, state), request.origin);
+       } else {
+-        // Generic client request - pass data to MainActivity via url_params
+-        Log.i(TAG, "Received client launch request");
+-
+-        // Convert params to url_params format (key=value&key=value...)
+-        StringBuilder urlParams = new StringBuilder();
+-        for (Map.Entry<String, String> entry : request.params.entrySet()) {
+-          if (urlParams.length() > 0) {
+-            urlParams.append("&");
+-          }
+-          urlParams.append(entry.getKey()).append("=").append(entry.getValue());
+-        }
+-
+-        // Log params for debugging - app can be launched externally if needed
+-        Log.i(TAG, "Client launch params available: " + urlParams);
++        sendResponse(writer, 200, "OK", generateDeviceDescriptor(null, state), request.origin);
++      }
++    }
+ 
+-        String state = getYouTubeAppState();
+-        String response = generateDeviceDescriptor(null, state);
+-        sendResponse(writer, 200, "OK", response);
++    private void sendOptionsResponse(BufferedWriter writer, String requestOrigin)
++        throws IOException {
++      String corsOrigin = allowedCorsOrigin(requestOrigin);
++      StringBuilder response = new StringBuilder();
++      response.append("HTTP/1.1 204 No Content\r\n");
++      if (corsOrigin != null) {
++        response.append("Access-Control-Allow-Origin: ").append(corsOrigin).append("\r\n");
++        response.append("Access-Control-Allow-Methods: GET, POST, OPTIONS\r\n");
+       }
++      response.append("Content-Length: 0\r\n");
++      response.append("Connection: close\r\n\r\n");
++      writer.write(response.toString());
+     }
+ 
+-    private void sendResponse(BufferedWriter writer, int statusCode, String statusMessage,
+-        String responseBody) throws IOException {
++    private void sendResponse(
++        BufferedWriter writer,
++        int statusCode,
++        String statusMessage,
++        String responseBody,
++        String requestOrigin)
++        throws IOException {
+       byte[] responseBytes = responseBody.getBytes(StandardCharsets.UTF_8);
+       String localIp = mClientSocket.getLocalAddress().getHostAddress();
++      String corsOrigin = allowedCorsOrigin(requestOrigin);
+       StringBuilder response = new StringBuilder();
+       response.append("HTTP/1.1 ").append(statusCode).append(" ").append(statusMessage).append("\r\n");
+       response.append("Content-Type: application/xml; charset=utf-8\r\n");
+-      response.append("APPLICATION-URL: http://").append(localIp).append(":").append(DIAL_PORT)
++      response
++          .append("APPLICATION-URL: http://")
++          .append(localIp)
++          .append(":")
++          .append(DIAL_PORT)
+           .append("/apps/\r\n");
+-      response.append("Access-Control-Allow-Origin: *\r\n");
++      if (corsOrigin != null) {
++        response.append("Access-Control-Allow-Origin: ").append(corsOrigin).append("\r\n");
++      }
+       response.append("Content-Length: ").append(responseBytes.length).append("\r\n");
+-      response.append("Connection: close\r\n");
+-      response.append("\r\n");
++      response.append("Connection: close\r\n\r\n");
+       response.append(responseBody);
+-
+       writer.write(response.toString());
+-      writer.flush();
+     }
+ 
+     private void sendRedirect(BufferedWriter writer, String location) throws IOException {
+-      StringBuilder response = new StringBuilder();
+-      response.append("HTTP/1.1 302 Found\r\n");
+-      response.append("Location: ").append(location).append("\r\n");
+-      response.append("Content-Length: 0\r\n");
+-      response.append("Connection: close\r\n");
+-      response.append("\r\n");
+-      writer.write(response.toString());
+-      writer.flush();
++      writer.write(
++          "HTTP/1.1 302 Found\r\nLocation: "
++              + location
++              + "\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+     }
+   }
+ }
+diff --git a/cobalt/android/apk/app/src/main/java/dev/cobalt/dial/DiscoveryServer.java b/cobalt/android/apk/app/src/main/java/dev/cobalt/dial/DiscoveryServer.java
+index f9668304643..53b4919bb6a 100644
+--- a/cobalt/android/apk/app/src/main/java/dev/cobalt/dial/DiscoveryServer.java
++++ b/cobalt/android/apk/app/src/main/java/dev/cobalt/dial/DiscoveryServer.java
+@@ -127,7 +127,7 @@ public class DiscoveryServer {
+     response.append("EXT:\r\n");
+     response.append("BOOTID.UPNP.ORG: 1\r\n");
+     response.append("CONFIGID.UPNP.ORG: 14650996\r\n");
+-    response.append("SERVER: Cobalt/2.0 UPnP/1.1\r\n");
++    response.append("SERVER: AstryxTube/1.0 UPnP/1.1\r\n");
+     response.append("ST: ").append(responseSt).append("\r\n");
+     response.append("USN: uuid:").append(udn).append("::").append(responseSt).append("\r\n");
+     response.append("\r\n");
+@@ -146,9 +146,19 @@ public class DiscoveryServer {
+   }
+ 
+   private class DiscoveryListener implements Runnable {
+-    private final String mLocalIp = getLocalIpAddress();
++    private String mCachedIp = null;
++    private long mLastIpRefreshMs = 0;
+     private final String mUdn;
+ 
++    private String getCurrentLocalIp() {
++      long now = android.os.SystemClock.elapsedRealtime();
++      if (mCachedIp == null || "127.0.0.1".equals(mCachedIp) || (now - mLastIpRefreshMs) > 10000L) {
++        mCachedIp = getLocalIpAddress();
++        mLastIpRefreshMs = now;
++      }
++      return mCachedIp;
++    }
++
+     DiscoveryListener(String udn) {
+       mUdn = udn;
+     }
+@@ -175,7 +185,7 @@ public class DiscoveryServer {
+                 || requestLower.contains("ssdp:all")
+                 || requestLower.contains("upnp:rootdevice")) {
+               String requestedSt = extractStHeader(request);
+-              String response = generateMSearchResponse(mLocalIp, mUdn, requestedSt);
++              String response = generateMSearchResponse(getCurrentLocalIp(), mUdn, requestedSt);
+               byte[] responseBytes = response.getBytes(StandardCharsets.UTF_8);
+               DatagramPacket responsePacket = new DatagramPacket(
+                   responseBytes,
+diff --git a/cobalt/browser/BUILD.gn b/cobalt/browser/BUILD.gn
+index d7d1c3b5b65..6ebf7f49a27 100644
+--- a/cobalt/browser/BUILD.gn
++++ b/cobalt/browser/BUILD.gn
+@@ -90,8 +90,8 @@ source_set("browser") {
+     "//cobalt/browser/h5vcc_storage/public/mojom",
+     "//cobalt/browser/h5vcc_system",
+     "//cobalt/browser/h5vcc_system/public/mojom",
+-    "//cobalt/browser/h5vcc_tizentube",
+-    "//cobalt/browser/h5vcc_tizentube/public/mojom",
++    "//cobalt/browser/h5vcc_astryxtube",
++    "//cobalt/browser/h5vcc_astryxtube/public/mojom",
+     "//cobalt/browser/h5vcc_updater",
+     "//cobalt/browser/h5vcc_updater/public/mojom",
+     "//cobalt/browser/mojom",
+diff --git a/cobalt/browser/cobalt_browser_interface_binders.cc b/cobalt/browser/cobalt_browser_interface_binders.cc
+index 4a9be9e2332..3fa056f22a7 100644
+--- a/cobalt/browser/cobalt_browser_interface_binders.cc
++++ b/cobalt/browser/cobalt_browser_interface_binders.cc
+@@ -29,8 +29,10 @@
+ #include "cobalt/browser/h5vcc_metrics/public/mojom/h5vcc_metrics.mojom.h"
+ #include "cobalt/browser/h5vcc_native_stability/h5vcc_native_stability_impl.h"
+ #include "cobalt/browser/h5vcc_native_stability/public/mojom/h5vcc_native_stability.mojom.h"
+-#include "cobalt/browser/h5vcc_tizentube/h5vcc_tizentube_impl.h"
+-#include "cobalt/browser/h5vcc_tizentube/public/mojom/h5vcc_tizentube.mojom.h"
++#include "cobalt/browser/h5vcc_astryxtube/h5vcc_astryxtube_impl.h"
++#include "cobalt/browser/h5vcc_astryxtube/public/mojom/h5vcc_astryxtube.mojom.h"
++#include "content/public/browser/render_frame_host.h"
++#include "url/origin.h"
+ #include "cobalt/browser/h5vcc_runtime/h5vcc_runtime_impl.h"
+ #include "cobalt/browser/h5vcc_runtime/public/mojom/h5vcc_runtime.mojom.h"
+ #include "cobalt/browser/h5vcc_settings/h5vcc_settings_impl.h"
+@@ -213,8 +215,26 @@ void PopulateCobaltFrameBinders(
+   binder_map->Add<h5vcc_platform_service::mojom::H5vccPlatformServiceManager>(
+       base::BindRepeating(&h5vcc_platform_service::
+                               H5vccPlatformServiceManagerImpl::GetOrCreate));
+-  binder_map->Add<h5vcc_tizentube::mojom::H5vccTizentube>(
+-      base::BindRepeating(&h5vcc_tizentube::H5vccTizentubeImpl::Create));
++  binder_map->Add<h5vcc_astryxtube::mojom::H5vccAstryxTube>(
++      base::BindRepeating(
++          [](content::RenderFrameHost* rfh,
++             mojo::PendingReceiver<h5vcc_astryxtube::mojom::H5vccAstryxTube>
++                 receiver) {
++            if (!rfh || !rfh->IsInPrimaryMainFrame()) {
++              return;
++            }
++            const url::Origin origin = rfh->GetLastCommittedOrigin();
++            if (origin.opaque() || origin.scheme() != "https") {
++              return;
++            }
++            const std::string& host = origin.host();
++            if (host != "youtube.com" && host != "www.youtube.com" &&
++                !host.ends_with(".youtube.com")) {
++              return;
++            }
++            h5vcc_astryxtube::H5vccAstryxTubeImpl::Create(rfh,
++                                                          std::move(receiver));
++          }));
+ }
+ 
+ }  // namespace cobalt
+diff --git a/cobalt/browser/cobalt_content_browser_client.cc b/cobalt/browser/cobalt_content_browser_client.cc
+index 11e58027801..ab040187862 100644
+--- a/cobalt/browser/cobalt_content_browser_client.cc
++++ b/cobalt/browser/cobalt_content_browser_client.cc
+@@ -328,10 +328,9 @@ void CobaltContentBrowserClient::CreateThrottlesForNavigation(
+ content::GeneratedCodeCacheSettings
+ CobaltContentBrowserClient::GetGeneratedCodeCacheSettings(
+     content::BrowserContext* context) {
+-  // Default compiled javascript quota in Cobalt 25 was 3 MB:
+-  // https://github.com/youtube/cobalt/blob/3ccdb04a5e36c2597fe7066039037eabf4906ba5/cobalt/network/disk_cache/resource_type.cc#L72
+-  // Increased to 5 MB for Cobalt 27+.
+-  size_t size = 5 * 1024 * 1024;
++  // AstryxTube TCL TV optimization: 12 MB V8 bytecode cache keeps YouTube TV's
++  // full JS bundle compiled on disk across launches on the 4-core ARM32 CPU.
++  size_t size = 12 * 1024 * 1024;
+   base::FilePath cache_path;
+   CHECK(base::PathService::Get(base::DIR_CACHE, &cache_path));
+   return content::GeneratedCodeCacheSettings(/*enabled=*/true, size,
+@@ -341,12 +340,11 @@ CobaltContentBrowserClient::GetGeneratedCodeCacheSettings(
+ // static
+ uint32_t CobaltContentBrowserClient::ComputeDefaultHttpCacheSize(
+     uint32_t total_dir_budget_bytes) {
+-  // Reserve 12 MB for non-HTTP caches sharing kSbSystemPathCacheDirectory:
+-  // - 5 MB for V8 JS code cache (Code Cache)
++  // Reserve 19 MB for non-HTTP caches sharing kSbSystemPathCacheDirectory:
++  // - 12 MB for V8 JS code cache (Code Cache)
+   // - 6 MB for Service Worker CacheStorage
+-  // - 1 MB non-HTTP-cache directory headroom (matching Cobalt 25's 1 << 20
+-  //   reserve for index files, persistent metrics, and metadata)
+-  constexpr uint32_t kNonHttpReserveBytes = 12 * 1024 * 1024;
++  // - 1 MB non-HTTP-cache directory headroom
++  constexpr uint32_t kNonHttpReserveBytes = 19 * 1024 * 1024;
+   constexpr uint32_t kMinHttpCacheBytes = 1 * 1024 * 1024;
+ 
+   if (total_dir_budget_bytes <= kNonHttpReserveBytes + kMinHttpCacheBytes) {
+@@ -859,10 +857,10 @@ void CobaltContentBrowserClient::SetUserAgentCrashAnnotation() {
+ #endif  // !BUILDFLAG(IS_ANDROIDTV)
+ 
+ std::string CobaltContentBrowserClient::GetUserAgentOverride() {
+-  const auto& settings = GlobalFeatures::GetInstance()->GetSettings();
+-  const auto it = settings.find("user_agent_override");
+-  if (it != settings.end()) {
+-    if (const auto* ua_override = std::get_if<std::string>(&it->second);
++  const auto setting =
++      GlobalFeatures::GetInstance()->GetSetting("user_agent_override");
++  if (setting.has_value()) {
++    if (const auto* ua_override = std::get_if<std::string>(&*setting);
+         ua_override != nullptr && !ua_override->empty()) {
+       return *ua_override;
+     }
+diff --git a/cobalt/browser/constants/cobalt_pref_names.h b/cobalt/browser/constants/cobalt_pref_names.h
+index 678c94ef63e..52aedea810f 100644
+--- a/cobalt/browser/constants/cobalt_pref_names.h
++++ b/cobalt/browser/constants/cobalt_pref_names.h
+@@ -27,6 +27,9 @@ constexpr char kVariationsCrashStreak[] = "variations_crash_streak";
+ constexpr char kStabilityExitedCleanly[] =
+     "user_experience_metrics.stability.exited_cleanly";
+ 
++// AstryxTube persisted user agent override.
++constexpr char kUserAgentOverride[] = "astryxtube.user_agent_override";
++
+ }  // namespace cobalt
+ 
+ #endif  // COBALT_BROWSER_CONSTANTS_COBALT_PREF_NAMES_H_
+diff --git a/cobalt/browser/global_features.cc b/cobalt/browser/global_features.cc
+index 2b4cadbbee3..a3f6e988816 100644
+--- a/cobalt/browser/global_features.cc
++++ b/cobalt/browser/global_features.cc
+@@ -23,6 +23,7 @@
+ #include "base/no_destructor.h"
+ #include "base/path_service.h"
+ #include "base/strings/string_util.h"
++#include "base/task/sequenced_task_runner.h"
+ #include "base/threading/hang_watcher.h"
+ #include "base/time/time.h"
+ #include "cobalt/browser/constants/cobalt_experiment_names.h"
+@@ -42,10 +43,21 @@
+ namespace cobalt {
+ 
+ GlobalFeatures::GlobalFeatures() {
++  if (base::SequencedTaskRunner::HasCurrentDefault()) {
++    init_task_runner_ = base::SequencedTaskRunner::GetCurrentDefault();
++  }
+   CreateExperimentConfig();
+   CreateMetricsServices();
+   experiment_config_manager_ = std::make_unique<ExperimentConfigManager>(
+       experiment_config_.get(), metrics_local_state_.get());
++  if (experiment_config_) {
++    const std::string saved_ua =
++        experiment_config_->GetString(kUserAgentOverride);
++    if (!saved_ua.empty()) {
++      base::AutoLock auto_lock(lock_);
++      settings_["user_agent_override"] = saved_ua;
++    }
++  }
+ }
+ 
+ // static
+@@ -120,6 +132,24 @@ void GlobalFeatures::SetSettings(std::string_view key,
+     }();
+   }
+ 
++  if (key == "user_agent_override" && experiment_config_) {
++    if (const auto* s = std::get_if<std::string>(&value)) {
++      if (init_task_runner_ && !init_task_runner_->RunsTasksInCurrentSequence()) {
++        init_task_runner_->PostTask(
++            FROM_HERE,
++            base::BindOnce(
++                [](PrefService* prefs, std::string ua) {
++                  prefs->SetString(kUserAgentOverride, ua);
++                  prefs->CommitPendingWrite();
++                },
++                base::Unretained(experiment_config_.get()), *s));
++      } else {
++        experiment_config_->SetString(kUserAgentOverride, *s);
++        experiment_config_->CommitPendingWrite();
++      }
++    }
++  }
++
+   base::HangWatcher::UpdateConfiguration();
+ }
+ 
+@@ -236,6 +266,7 @@ void GlobalFeatures::RegisterPrefs(PrefRegistrySimple* registry) {
+   registry->RegisterStringPref(kSafeConfigMinVersion, std::string());
+   registry->RegisterTimePref(variations::prefs::kVariationsLastFetchTime,
+                              base::Time(), PrefRegistry::LOSSY_PREF);
++  registry->RegisterStringPref(kUserAgentOverride, std::string());
+ }
+ 
+ }  // namespace cobalt
+diff --git a/cobalt/browser/global_features.h b/cobalt/browser/global_features.h
+index 7c52280c79f..505389da3e7 100644
+--- a/cobalt/browser/global_features.h
++++ b/cobalt/browser/global_features.h
+@@ -22,6 +22,7 @@
+ #include "base/memory/raw_ptr.h"
+ #include "base/no_destructor.h"
+ #include "base/sequence_checker.h"
++#include "base/task/sequenced_task_runner.h"
+ #include "base/synchronization/lock.h"
+ #include "cobalt/browser/constants/cobalt_experiment_names.h"
+ #include "cobalt/browser/experiments/experiment_config_manager.h"
+@@ -133,6 +134,7 @@ class GlobalFeatures {
+   mutable base::Lock lock_;
+   absl::flat_hash_map<std::string, SettingValue> settings_ GUARDED_BY(lock_);
+ 
++  scoped_refptr<base::SequencedTaskRunner> init_task_runner_;
+   SEQUENCE_CHECKER(sequence_checker_);
+ };
+ 
+diff --git a/cobalt/browser/h5vcc_astryxtube/BUILD.gn b/cobalt/browser/h5vcc_astryxtube/BUILD.gn
+new file mode 100644
+index 00000000000..6bc5c12b45b
+--- /dev/null
++++ b/cobalt/browser/h5vcc_astryxtube/BUILD.gn
+@@ -0,0 +1,15 @@
++source_set("h5vcc_astryxtube") {
++  sources = [
++    "h5vcc_astryxtube_impl.cc",
++    "h5vcc_astryxtube_impl.h",
++  ]
++
++  deps = [
++    "//base",
++    "//cobalt/browser:global_features",
++    "//cobalt/browser/h5vcc_astryxtube/public/mojom",
++    "//cobalt/shell:cobalt_shell_lib",
++    "//content/public/browser",
++    "//mojo/public/cpp/bindings",
++  ]
++}
+diff --git a/cobalt/browser/h5vcc_astryxtube/h5vcc_astryxtube_impl.cc b/cobalt/browser/h5vcc_astryxtube/h5vcc_astryxtube_impl.cc
+new file mode 100644
+index 00000000000..ef89d760f77
+--- /dev/null
++++ b/cobalt/browser/h5vcc_astryxtube/h5vcc_astryxtube_impl.cc
+@@ -0,0 +1,76 @@
++#include "cobalt/browser/h5vcc_astryxtube/h5vcc_astryxtube_impl.h"
++
++#include <string>
++
++#include "build/build_config.h"
++#include "cobalt/browser/global_features.h"
++
++#if BUILDFLAG(IS_ANDROID)
++#include "base/android/jni_android.h"
++#include "starboard/android/shared/starboard_bridge.h"
++#endif  // BUILDFLAG(IS_ANDROID)
++
++namespace h5vcc_astryxtube {
++#if BUILDFLAG(IS_ANDROID)
++using base::android::AttachCurrentThread;
++using starboard::StarboardBridge;
++#endif
++
++// static
++void H5vccAstryxTubeImpl::Create(
++    content::RenderFrameHost* render_frame_host,
++    mojo::PendingReceiver<mojom::H5vccAstryxTube> receiver) {
++  new H5vccAstryxTubeImpl(*render_frame_host, std::move(receiver));
++}
++
++H5vccAstryxTubeImpl::H5vccAstryxTubeImpl(
++    content::RenderFrameHost& render_frame_host,
++    mojo::PendingReceiver<mojom::H5vccAstryxTube> receiver)
++    : content::DocumentService<mojom::H5vccAstryxTube>(render_frame_host,
++                                                       std::move(receiver)) {}
++
++void H5vccAstryxTubeImpl::GetVersion(GetVersionCallback callback) {
++#if BUILDFLAG(IS_ANDROID)
++  auto* bridge = StarboardBridge::GetInstance();
++  if (bridge) {
++    JNIEnv* env = AttachCurrentThread();
++    std::move(callback).Run(bridge->GetVersion(env));
++    return;
++  }
++#endif
++  std::move(callback).Run("1.0.0");
++}
++
++void H5vccAstryxTubeImpl::GetArchitecture(GetArchitectureCallback callback) {
++#if BUILDFLAG(IS_ANDROID)
++  auto* bridge = StarboardBridge::GetInstance();
++  if (bridge) {
++    JNIEnv* env = AttachCurrentThread();
++    std::move(callback).Run(bridge->GetArchitecture(env));
++    return;
++  }
++#endif
++  std::move(callback).Run("unknown");
++}
++
++void H5vccAstryxTubeImpl::GetBrandAndModel(GetBrandAndModelCallback callback) {
++#if BUILDFLAG(IS_ANDROID)
++  auto* bridge = StarboardBridge::GetInstance();
++  if (bridge) {
++    JNIEnv* env = AttachCurrentThread();
++    std::move(callback).Run(bridge->GetBrandAndModel(env));
++    return;
++  }
++#endif
++  std::move(callback).Run("AstryxTube");
++}
++
++void H5vccAstryxTubeImpl::SetUserAgent(const std::string& user_agent) {
++  if (user_agent.empty() || user_agent.size() > 512) {
++    return;
++  }
++  cobalt::GlobalFeatures::GetInstance()->SetSettings("user_agent_override",
++                                                     user_agent);
++}
++
++}  // namespace h5vcc_astryxtube
+diff --git a/cobalt/browser/h5vcc_astryxtube/h5vcc_astryxtube_impl.h b/cobalt/browser/h5vcc_astryxtube/h5vcc_astryxtube_impl.h
+new file mode 100644
+index 00000000000..bcf9f24a626
+--- /dev/null
++++ b/cobalt/browser/h5vcc_astryxtube/h5vcc_astryxtube_impl.h
+@@ -0,0 +1,37 @@
++#ifndef COBALT_BROWSER_H5VCC_ASTRYXTUBE_H5VCC_ASTRYXTUBE_IMPL_H_
++#define COBALT_BROWSER_H5VCC_ASTRYXTUBE_H5VCC_ASTRYXTUBE_IMPL_H_
++
++#include <string>
++
++#include "cobalt/browser/h5vcc_astryxtube/public/mojom/h5vcc_astryxtube.mojom.h"
++#include "content/public/browser/document_service.h"
++#include "mojo/public/cpp/bindings/pending_receiver.h"
++
++namespace content {
++class RenderFrameHost;
++}  // namespace content
++
++namespace h5vcc_astryxtube {
++
++class H5vccAstryxTubeImpl
++    : public content::DocumentService<mojom::H5vccAstryxTube> {
++ public:
++  static void Create(content::RenderFrameHost* render_frame_host,
++                     mojo::PendingReceiver<mojom::H5vccAstryxTube> receiver);
++
++  H5vccAstryxTubeImpl(const H5vccAstryxTubeImpl&) = delete;
++  H5vccAstryxTubeImpl& operator=(const H5vccAstryxTubeImpl&) = delete;
++
++  void GetVersion(GetVersionCallback callback) override;
++  void GetArchitecture(GetArchitectureCallback callback) override;
++  void GetBrandAndModel(GetBrandAndModelCallback callback) override;
++  void SetUserAgent(const std::string& user_agent) override;
++
++ private:
++  H5vccAstryxTubeImpl(content::RenderFrameHost& render_frame_host,
++                      mojo::PendingReceiver<mojom::H5vccAstryxTube> receiver);
++};
++
++}  // namespace h5vcc_astryxtube
++
++#endif  // COBALT_BROWSER_H5VCC_ASTRYXTUBE_H5VCC_ASTRYXTUBE_IMPL_H_
+diff --git a/cobalt/browser/h5vcc_astryxtube/public/mojom/BUILD.gn b/cobalt/browser/h5vcc_astryxtube/public/mojom/BUILD.gn
+new file mode 100644
+index 00000000000..1a264cb1f53
+--- /dev/null
++++ b/cobalt/browser/h5vcc_astryxtube/public/mojom/BUILD.gn
+@@ -0,0 +1,5 @@
++import("//mojo/public/tools/bindings/mojom.gni")
++
++mojom("mojom") {
++  sources = [ "h5vcc_astryxtube.mojom" ]
++}
+diff --git a/cobalt/browser/h5vcc_astryxtube/public/mojom/h5vcc_astryxtube.mojom b/cobalt/browser/h5vcc_astryxtube/public/mojom/h5vcc_astryxtube.mojom
+new file mode 100644
+index 00000000000..07c71c672f8
+--- /dev/null
++++ b/cobalt/browser/h5vcc_astryxtube/public/mojom/h5vcc_astryxtube.mojom
+@@ -0,0 +1,8 @@
++module h5vcc_astryxtube.mojom;
++
++interface H5vccAstryxTube {
++  GetVersion() => (string version);
++  GetArchitecture() => (string architecture);
++  GetBrandAndModel() => (string brand_and_model);
++  SetUserAgent(string user_agent);
++};
+diff --git a/cobalt/browser/h5vcc_tizentube/BUILD.gn b/cobalt/browser/h5vcc_tizentube/BUILD.gn
+deleted file mode 100644
+index 21c2a588822..00000000000
+--- a/cobalt/browser/h5vcc_tizentube/BUILD.gn
++++ /dev/null
+@@ -1,29 +0,0 @@
+-# Copyright 2026 Reis Can (reisxd). All Rights Reserved.
+-#
+-# Licensed under the Apache License, Version 2.0 (the "License");
+-# you may not use this file except in compliance with the License.
+-# You may obtain a copy of the License at
+-#
+-#     http://www.apache.org/licenses/LICENSE-2.0
+-#
+-# Unless required by applicable law or agreed to in writing, software
+-# distributed under the License is distributed on an "AS IS" BASIS,
+-# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+-# See the License for the specific language governing permissions and
+-# limitations under the License.
+-
+-source_set("h5vcc_tizentube") {
+-  sources = [
+-    "h5vcc_tizentube_impl.cc",
+-    "h5vcc_tizentube_impl.h",
+-  ]
+-
+-  deps = [
+-    "//base",
+-    "//cobalt/browser:global_features",
+-    "//cobalt/browser/h5vcc_tizentube/public/mojom",
+-    "//cobalt/shell:cobalt_shell_lib",
+-    "//content/public/browser",
+-    "//mojo/public/cpp/bindings",
+-  ]
+-}
+diff --git a/cobalt/browser/h5vcc_tizentube/h5vcc_tizentube_impl.cc b/cobalt/browser/h5vcc_tizentube/h5vcc_tizentube_impl.cc
+deleted file mode 100644
+index 24b770c04d5..00000000000
+--- a/cobalt/browser/h5vcc_tizentube/h5vcc_tizentube_impl.cc
++++ /dev/null
+@@ -1,101 +0,0 @@
+-// Copyright 2026 Reis Can (reisxd). All Rights Reserved.
+-//
+-// Licensed under the Apache License, Version 2.0 (the "License");
+-// you may not use this file except in compliance with the License.
+-// You may obtain a copy of the License at
+-//
+-//     http://www.apache.org/licenses/LICENSE-2.0
+-//
+-// Unless required by applicable law or agreed to in writing, software
+-// distributed under the License is distributed on an "AS IS" BASIS,
+-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+-// See the License for the specific language governing permissions and
+-// limitations under the License.
+-
+-#include "cobalt/browser/h5vcc_tizentube/h5vcc_tizentube_impl.h"
+-
+-#if BUILDFLAG(IS_ANDROID)
+-#include "base/android/jni_android.h"
+-#include "base/android/jni_string.h"
+-#include "base/android/scoped_java_ref.h"
+-#include "starboard/android/shared/starboard_bridge.h"
+-#endif  // BUILDFLAG(IS_ANDROID)
+-
+-#include <string>
+-#include <variant>
+-
+-#include "cobalt/browser/global_features.h"
+-
+-namespace h5vcc_tizentube {
+-#if BUILDFLAG(IS_ANDROID)
+-using base::android::AttachCurrentThread;
+-using starboard::StarboardBridge;
+-#endif
+-
+-// static
+-void H5vccTizentubeImpl::Create(
+-    content::RenderFrameHost* render_frame_host,
+-    mojo::PendingReceiver<mojom::H5vccTizentube> receiver) {
+-  new H5vccTizentubeImpl(*render_frame_host, std::move(receiver));
+-}
+-
+-H5vccTizentubeImpl::H5vccTizentubeImpl(
+-    content::RenderFrameHost& render_frame_host,
+-    mojo::PendingReceiver<mojom::H5vccTizentube> receiver)
+-    : content::DocumentService<mojom::H5vccTizentube>(render_frame_host,
+-                                                       std::move(receiver)) {}
+-
+-void H5vccTizentubeImpl::InstallAppFromURL(const std::string& url, InstallAppFromURLCallback callback) {
+-  // Implementation for installing app from URL
+-  #if BUILDFLAG(IS_ANDROID)
+-    JNIEnv* env = AttachCurrentThread();
+-    bool result = StarboardBridge::GetInstance()->InstallAppFromURL(env, url.c_str());
+-    std::move(callback).Run(result);
+-    return;
+-  #endif  // BUILDFLAG(IS_ANDROID)
+-}
+-
+-void H5vccTizentubeImpl::GetVersion(GetVersionCallback callback) {
+-  // Implementation for getting version
+-  #if BUILDFLAG(IS_ANDROID)
+-    JNIEnv* env = AttachCurrentThread();
+-    std::string version = StarboardBridge::GetInstance()->GetVersion(env);
+-    std::move(callback).Run(version);
+-    return;
+-  #endif  // BUILDFLAG(IS_ANDROID)
+-}
+-
+-void H5vccTizentubeImpl::GetArchitecture(GetArchitectureCallback callback) {
+-  // Implementation for getting architecture
+-  #if BUILDFLAG(IS_ANDROID)
+-    JNIEnv* env = AttachCurrentThread();
+-    std::string architecture = StarboardBridge::GetInstance()->GetArchitecture(env);
+-    std::move(callback).Run(architecture);
+-    return;
+-  #endif  // BUILDFLAG(IS_ANDROID)
+-}
+-
+-void H5vccTizentubeImpl::GetBrandAndModel(GetBrandAndModelCallback callback) {
+-  // Implementation for getting brand and model
+-  #if BUILDFLAG(IS_ANDROID)
+-    JNIEnv* env = AttachCurrentThread();
+-    std::string brand_and_model = StarboardBridge::GetInstance()->GetBrandAndModel(env);
+-    std::move(callback).Run(brand_and_model);
+-    return;
+-  #endif  // BUILDFLAG(IS_ANDROID)
+-}
+-
+-void H5vccTizentubeImpl::SetFrameRate(float frame_rate) {
+-  #if BUILDFLAG(IS_ANDROID)
+-    JNIEnv* env = AttachCurrentThread();
+-    StarboardBridge::GetInstance()->SetFrameRate(env, frame_rate);
+-  #endif  // BUILDFLAG(IS_ANDROID)
+-  // Implementation for setting frame rate
+-}
+-
+-void H5vccTizentubeImpl::SetUserAgent(const std::string& user_agent) {
+-  cobalt::GlobalFeatures::GetInstance()->SetSettings(
+-      "user_agent_override", user_agent);
+-}
+-
+-}  // namespace h5vcc_tizentube
+\ No newline at end of file
+diff --git a/cobalt/browser/h5vcc_tizentube/h5vcc_tizentube_impl.h b/cobalt/browser/h5vcc_tizentube/h5vcc_tizentube_impl.h
+deleted file mode 100644
+index 83f807625e0..00000000000
+--- a/cobalt/browser/h5vcc_tizentube/h5vcc_tizentube_impl.h
++++ /dev/null
+@@ -1,58 +0,0 @@
+-// Copyright 2026 Reis Can (reisxd). All Rights Reserved.
+-//
+-// Licensed under the Apache License, Version 2.0 (the "License");
+-// you may not use this file except in compliance with the License.
+-// You may obtain a copy of the License at
+-//
+-//     http://www.apache.org/licenses/LICENSE-2.0
+-//
+-// Unless required by applicable law or agreed to in writing, software
+-// distributed under the License is distributed on an "AS IS" BASIS,
+-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+-// See the License for the specific language governing permissions and
+-// limitations under the License.
+-
+-#ifndef COBALT_BROWSER_H5VCC_TIZENTUBE_H5VCC_TIZENTUBE_IMPL_H_
+-#define COBALT_BROWSER_H5VCC_TIZENTUBE_H5VCC_TIZENTUBE_IMPL_H_
+-
+-#include <string>
+-
+-#include "cobalt/browser/h5vcc_tizentube/public/mojom/h5vcc_tizentube.mojom.h"
+-#include "content/public/browser/document_service.h"
+-#include "mojo/public/cpp/bindings/pending_receiver.h"
+-
+-namespace content {
+-class RenderFrameHost;
+-}  // namespace content
+-
+-namespace h5vcc_tizentube {
+-
+-// Implements the H5vccTizentube Mojo interface and extends
+-// DocumentService so that an object's lifetime is scoped to the corresponding
+-// document / RenderFrameHost (see DocumentService for details).
+-class H5vccTizentubeImpl
+-    : public content::DocumentService<mojom::H5vccTizentube> {
+- public:
+-  // Creates a H5vccTizentubeImpl. The H5vccTizentubeImpl is bound to the
+-  // receiver and its lifetime is scoped to the render_frame_host.
+-  static void Create(content::RenderFrameHost* render_frame_host,
+-                     mojo::PendingReceiver<mojom::H5vccTizentube> receiver);
+-
+-  H5vccTizentubeImpl(const H5vccTizentubeImpl&) = delete;
+-  H5vccTizentubeImpl& operator=(const H5vccTizentubeImpl&) = delete;
+-
+-  void InstallAppFromURL(const std::string& url, InstallAppFromURLCallback callback) override;
+-  void GetVersion(GetVersionCallback callback) override;
+-  void GetArchitecture(GetArchitectureCallback callback) override;
+-  void GetBrandAndModel(GetBrandAndModelCallback callback) override;
+-  void SetFrameRate(float frame_rate) override;
+-  void SetUserAgent(const std::string& user_agent) override;
+-
+- private:
+-  H5vccTizentubeImpl(content::RenderFrameHost& render_frame_host,
+-                     mojo::PendingReceiver<mojom::H5vccTizentube> receiver);
+-};
+-
+-}  // namespace h5vcc_tizentube
+-
+-#endif  // COBALT_BROWSER_H5VCC_TIZENTUBE_H5VCC_TIZENTUBE_IMPL_H_
+diff --git a/cobalt/browser/h5vcc_tizentube/public/mojom/BUILD.gn b/cobalt/browser/h5vcc_tizentube/public/mojom/BUILD.gn
+deleted file mode 100644
+index a12dfc3eb6c..00000000000
+--- a/cobalt/browser/h5vcc_tizentube/public/mojom/BUILD.gn
++++ /dev/null
+@@ -1,19 +0,0 @@
+-# Copyright 2026 Reis Can (reisxd). All Rights Reserved.
+-#
+-# Licensed under the Apache License, Version 2.0 (the "License");
+-# you may not use this file except in compliance with the License.
+-# You may obtain a copy of the License at
+-#
+-#     http://www.apache.org/licenses/LICENSE-2.0
+-#
+-# Unless required by applicable law or agreed to in writing, software
+-# distributed under the License is distributed on an "AS IS" BASIS,
+-# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+-# See the License for the specific language governing permissions and
+-# limitations under the License.
+-
+-import("//mojo/public/tools/bindings/mojom.gni")
+-
+-mojom("mojom") {
+-  sources = [ "h5vcc_tizentube.mojom" ]
+-}
+diff --git a/cobalt/browser/h5vcc_tizentube/public/mojom/h5vcc_tizentube.mojom b/cobalt/browser/h5vcc_tizentube/public/mojom/h5vcc_tizentube.mojom
+deleted file mode 100644
+index 64230c98eae..00000000000
+--- a/cobalt/browser/h5vcc_tizentube/public/mojom/h5vcc_tizentube.mojom
++++ /dev/null
+@@ -1,24 +0,0 @@
+-// Copyright 2026 Reis Can (reisxd). All Rights Reserved.
+-//
+-// Licensed under the Apache License, Version 2.0 (the "License");
+-// you may not use this file except in compliance with the License.
+-// You may obtain a copy of the License at
+-//
+-//     http://www.apache.org/licenses/LICENSE-2.0
+-//
+-// Unless required by applicable law or agreed to in writing, software
+-// distributed under the License is distributed on an "AS IS" BASIS,
+-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+-// See the License for the specific language governing permissions and
+-// limitations under the License.
+-
+-module h5vcc_tizentube.mojom;
+-
+-interface H5vccTizentube {
+-  InstallAppFromURL(string url) => (bool success);
+-  GetVersion() => (string version);
+-  GetArchitecture() => (string architecture);
+-  GetBrandAndModel() => (string brand_and_model);
+-  SetFrameRate(float frame_rate);
+-  SetUserAgent(string user_agent);
+-};
+diff --git a/cobalt/shell/android/BUILD.gn b/cobalt/shell/android/BUILD.gn
+index f9ac0500615..7818b13d3fe 100644
+--- a/cobalt/shell/android/BUILD.gn
++++ b/cobalt/shell/android/BUILD.gn
+@@ -42,6 +42,13 @@ android_resources("cobalt_shell_java_resources") {
+     "java/res/values/ids.xml",
+     "java/res/values/overlayable.xml",
+     "java/res/values/rro_variables.xml",
++    "java/res/values-de/strings.xml",
++    "java/res/values-es/strings.xml",
++    "java/res/values-fr/strings.xml",
++    "java/res/values-it/strings.xml",
++    "java/res/values-pl-rSP/strings.xml",
++    "java/res/values-pl/strings.xml",
++    "java/res/values-szl/strings.xml",
+     "java/res/values/strings.xml",
+     "java/res/values/styles.xml",
+     "java/res/xml/file_paths.xml",
+diff --git a/cobalt/shell/android/java/res/values/colors.xml b/cobalt/shell/android/java/res/values/colors.xml
+index 78730e35d02..7350f7a682d 100644
+--- a/cobalt/shell/android/java/res/values/colors.xml
++++ b/cobalt/shell/android/java/res/values/colors.xml
+@@ -16,6 +16,6 @@
+ -->
+ 
+ <resources>
+-  <color name="cobalt_gray">#0f0f0f</color>
++  <color name="cobalt_gray">#0B0D1F</color>
+   <color name="primary">@color/cobalt_gray</color>
+ </resources>
+diff --git a/cobalt/shell/android/shell_apk/AndroidManifest.xml.jinja2 b/cobalt/shell/android/shell_apk/AndroidManifest.xml.jinja2
+index a3191cc5485..43a9f24cbbc 100644
+--- a/cobalt/shell/android/shell_apk/AndroidManifest.xml.jinja2
++++ b/cobalt/shell/android/shell_apk/AndroidManifest.xml.jinja2
+@@ -1,21 +1,5 @@
+-{% set enable_ad_id_permission = enable_ad_id_permission | default(True) %}
++{% set is_debuggable = (build_type | default('devel')) in ['debug', 'devel'] %}
+ <?xml version="1.0" encoding="utf-8"?>
+-<!--
+-  Copyright 2016 The Cobalt Authors. All Rights Reserved.
+-
+-  Licensed under the Apache License, Version 2.0 (the "License");
+-  you may not use this file except in compliance with the License.
+-  You may obtain a copy of the License at
+-
+-      http://www.apache.org/licenses/LICENSE-2.0
+-
+-  Unless required by applicable law or agreed to in writing, software
+-  distributed under the License is distributed on an "AS IS" BASIS,
+-  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+-  See the License for the specific language governing permissions and
+-  limitations under the License.
+--->
+-
+ <manifest xmlns:android="http://schemas.android.com/apk/res/android"
+     xmlns:tools="http://schemas.android.com/tools"
+     package="{{ manifest_package }}">
+@@ -25,32 +9,17 @@
+     <uses-feature android:name="android.hardware.touchscreen" android:required="false"/>
+     <uses-feature android:glEsVersion="0x00020000" android:required="true"/>
+ 
+-    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"/>
+     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
+-    <uses-permission android:name="android.permission.CAMERA"/>
+     <uses-permission android:name="android.permission.INTERNET"/>
+     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS"/>
+     <uses-permission android:name="android.permission.RECORD_AUDIO"/>
+-    <uses-permission android:name="android.permission.VIBRATE"/>
+     <uses-permission android:name="android.permission.WAKE_LOCK"/>
+-    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE"/>
+-    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
+     <uses-permission android:name="android.permission.GET_ACCOUNTS"/>
+-    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
+-    <!-- This is needed when targeting API 28+ to use foreground services -->
+     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK"/>
+-    <!-- DIAL server requires permission to query running apps and tasks -->
+     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
+     <uses-permission android:name="android.permission.GET_TASKS" />
+ 
+-    <!-- https://iabtechlab.com/OTT-IFA, AdvertisingIdClient.Info.getId() -->
+-    {% if enable_ad_id_permission %}
+-    {% block ad_id_permission_block %}
+-    <uses-permission android:name="com.google.android.gms.permission.AD_ID"/>
+-    {% endblock %}
+-    {% endif %}
+-
+     {% block extra_uses_permissions %}
+     {% endblock %}
+ 
+@@ -58,11 +27,11 @@
+             android:icon="@mipmap/ic_app"
+             android:banner="@drawable/app_banner"
+             android:zygotePreloadName="org.chromium.content_public.app.ZygotePreload"
+-            {# Always enable debuggable=true for development. This manifest is only used for the development shell (CoAT) and does not affect the production Kimono app. #}
+-            android:debuggable="true"
+-            android:label="{% block application_label %}TizenTube{% endblock %}">
+-        {# Always enable profileable for development. This manifest is only used for the development shell (CoAT) and does not affect the production Kimono app. #}
++            android:debuggable="{{ 'true' if is_debuggable else 'false' }}"
++            android:label="{% block application_label %}AstryxTube{% endblock %}">
++        {% if is_debuggable %}
+         <profileable android:shell="true" android:enabled="true" />
++        {% endif %}
+         {% block main_activity %}
+         <activity android:name="dev.cobalt.app.MainActivity"
+                   android:launchMode="singleTask"
+@@ -75,9 +44,9 @@
+             <meta-data android:name="cobalt.ENABLE_SPLASH_SCREEN" android:value="true"/>
+             <meta-data android:name="com.google.android.tv.pip.category" android:value="communication" />
+             <meta-data android:name="cobalt.EVERGREEN_LITE" android:value="false"/>
+-            {# ENABLE_FEATURES accepts a semi-colon-separated list of Chromium features. #}
+-            {# Always enable Perfetto tracing for development. This manifest is only used for the development shell (CoAT) and does not affect the production Kimono app. #}
++            {% if is_debuggable %}
+             <meta-data android:name="cobalt.ENABLE_FEATURES" android:value="EnablePerfettoSystemTracing"/>
++            {% endif %}
+             <meta-data android:name="android.app.lib_name" android:value="cobalt"/>
+             <intent-filter>
+               <action android:name="android.intent.action.MAIN"/>
+@@ -87,7 +56,6 @@
+             </intent-filter>
+             <intent-filter>
+               <action android:name="android.intent.action.VIEW"/>
+-              <action android:name="android.media.action.MEDIA_PLAY_FROM_SEARCH"/>
+               <category android:name="android.intent.category.DEFAULT"/>
+               <category android:name="android.intent.category.BROWSABLE"/>
+               <data android:scheme="http"/>
+@@ -95,9 +63,21 @@
+               <data android:host="youtube.com"/>
+               <data android:host="www.youtube.com"/>
+               <data android:host="m.youtube.com"/>
++              <data android:host="music.youtube.com"/>
++              <data android:host="tv.youtube.com"/>
+               <data android:host="youtu.be"/>
+               <data android:pathPattern=".*"/>
+             </intent-filter>
++            <intent-filter>
++              <action android:name="android.intent.action.VIEW"/>
++              <category android:name="android.intent.category.DEFAULT"/>
++              <category android:name="android.intent.category.BROWSABLE"/>
++              <data android:scheme="vnd.youtube"/>
++            </intent-filter>
++            <intent-filter>
++              <action android:name="android.media.action.MEDIA_PLAY_FROM_SEARCH"/>
++              <category android:name="android.intent.category.DEFAULT"/>
++            </intent-filter>
+         </activity>
+         {% endblock %}
+ 
+@@ -110,11 +90,6 @@
+                   android:supportsPictureInPicture="true">
+         </activity>
+ 
+-        <!-- The following service entries exist in order to allow us to
+-             start more than one sandboxed process. -->
+-
+-        <!-- NOTE: If you change the values of "android:process" for any of the below services,
+-             you also need to update kHelperProcessExecutableName in chrome_constants.cc. -->
+         {% set num_sandboxed_services = 40 %}
+         <meta-data android:name="org.chromium.content.browser.NUM_SANDBOXED_SERVICES"
+                    android:value="{{ num_sandboxed_services }}"/>
+@@ -143,8 +118,6 @@
+         <service android:name="org.chromium.content_shell_apk.ChildProcessLauncherTestHelperService"
+             android:process=":ChildProcessLauncherHelper" />
+ 
+-        <!-- The following entries are for ChildProcessLauncherTest. They should eventually be moved
+-             to base. -->
+         {% set num_test_services = 2 %}
+         <meta-data android:name="org.chromium.content.browser.NUM_TEST_SERVICES"
+                    android:value="{{ num_test_services }}"/>
+@@ -156,17 +129,7 @@
+         {% endfor %}
+         {% block extra_application_definitions_for_test %}
+         {% endblock %}
+-        <provider
+-          android:name="androidx.core.content.FileProvider"
+-          android:authorities="{{ manifest_package }}.fileprovider"
+-          android:exported="false"
+-          android:grantUriPermissions="true">
+-          <meta-data
+-            android:name="android.support.FILE_PROVIDER_PATHS"
+-            android:resource="@xml/file_paths" />
+-        </provider>
+ 
+-        <!-- Disables at startup init of Emoji2. See http://crbug.com/1205141 -->
+         <provider
+             android:name="androidx.startup.InitializationProvider"
+             android:authorities="${applicationId}.androidx-startup"
+diff --git a/cobalt/shell/embedded_resources/loader_embedded_resources/splash.html b/cobalt/shell/embedded_resources/loader_embedded_resources/splash.html
+index 97f6f543d63..c30d814faba 100644
+--- a/cobalt/shell/embedded_resources/loader_embedded_resources/splash.html
++++ b/cobalt/shell/embedded_resources/loader_embedded_resources/splash.html
+@@ -3,7 +3,7 @@
+     <style>
+       body {
+         margin: 0;
+-        background: #0f0f0f;
++        background: #0B0D1F;
+       }
+       video {
+         height: 100%;
+@@ -16,7 +16,7 @@
+         top: 0;
+         left: 0;
+         background-repeat: no-repeat;
+-        background-position: center;
++        background-position: center; background-size: cover;
+         opacity: 0;
+       }
+     </style>
+@@ -86,7 +86,7 @@
+                 : 1;
+             const width = image.naturalWidth * scale;
+             const height = image.naturalHeight * scale;
+-            placeholderEl.style.backgroundSize = `${width}px ${height}px`;
++            placeholderEl.style.backgroundSize = 'cover';
+             placeholderEl.style.backgroundImage = `url(${imageUrl})`;
+             placeholderEl.style.opacity = '100%';
+           };
+@@ -157,11 +157,9 @@
+         // are default splash screen.
+         const splashTopic = (topicName === 'music') ? 'music_' : '';
+ 
+-        if (forceImage === 'true' || !MediaSource.isTypeSupported("video/webm; codecs=\"vp9\";")) {
+-          return handleStaticImageFallback(params, splashTopic, afterImageLoad);
+-        }
+-
+-        return handleVideo(params, splashTopic, afterVideoStart);
++        // AstryxTube optimization: render branded static splash image directly to avoid
++        // allocating an extra VP9 hardware decoder & MediaSource during cold startup.
++        return handleStaticImageFallback(params, '', afterImageLoad);
+       }
+ 
+       animate(() => console.log('splash animation completed!'));
+diff --git a/starboard/android/shared/base_starboard_bridge.cc b/starboard/android/shared/base_starboard_bridge.cc
+index 7a679a43879..51b833fe0e5 100644
+--- a/starboard/android/shared/base_starboard_bridge.cc
++++ b/starboard/android/shared/base_starboard_bridge.cc
+@@ -461,19 +461,13 @@ void StarboardBridge::HideSplashScreen(JNIEnv* env) const {
+   Java_BaseStarboardBridge_hideSplashScreen(env, j_starboard_bridge_);
+ }
+ 
+-// TizenTube Cobalt APIs
+-bool StarboardBridge::InstallAppFromURL(JNIEnv* env, const char* url) const {
+-  SB_CHECK(env);
+-  return Java_BaseStarboardBridge_installAppFromURL(
+-      env, j_starboard_bridge_, ConvertUTF8ToJavaString(env, url));
+-}
+-
+ void StarboardBridge::SetStartupMilestone(jint milestone) const {
+   JNIEnv* env = AttachCurrentThread();
+   Java_BaseStarboardBridge_setStartupMilestone(env, j_starboard_bridge_,
+                                                milestone);
+ }
+ 
++// AstryxTube Cobalt APIs
+ std::string StarboardBridge::GetVersion(JNIEnv* env) const {
+   SB_CHECK(env);
+   return ConvertJavaStringToUTF8(
+@@ -492,11 +486,6 @@ std::string StarboardBridge::GetBrandAndModel(JNIEnv* env) const {
+       env, Java_BaseStarboardBridge_getBrandAndModel(env, j_starboard_bridge_));
+ }
+ 
+-void StarboardBridge::SetFrameRate(JNIEnv* env, float frame_rate) const {
+-  SB_CHECK(env);
+-  Java_BaseStarboardBridge_setFrameRate(env, j_starboard_bridge_, frame_rate);
+-}
+-
+ void StarboardBridge::EnterPIP(JNIEnv* env) const {
+   SB_CHECK(env);
+   Java_BaseStarboardBridge_enterPIP(env, j_starboard_bridge_);
+diff --git a/starboard/android/shared/configuration_constants.cc b/starboard/android/shared/configuration_constants.cc
+index 82975ba8dd3..15bb2120dd7 100644
+--- a/starboard/android/shared/configuration_constants.cc
++++ b/starboard/android/shared/configuration_constants.cc
+@@ -54,7 +54,7 @@ const size_t kSbMemoryPageSize = 4096;
+ const uint32_t kSbMaxThreads = 90;
+ 
+ // The maximum size the cache directory is allowed to use in bytes.
+-const uint32_t kSbMaxSystemPathCacheDirectorySize = 24 << 20;  // 24MiB
++const uint32_t kSbMaxSystemPathCacheDirectorySize = 64 << 20;  // 64MiB (AstryxTube TCL TV)
+ 
+ // Whether this platform can map executable memory. This is required for
+ // platforms that want to JIT.
+diff --git a/starboard/android/shared/media_codec_bridge.cc b/starboard/android/shared/media_codec_bridge.cc
+index 3c6b954ffef..dfd00df05a8 100644
+--- a/starboard/android/shared/media_codec_bridge.cc
++++ b/starboard/android/shared/media_codec_bridge.cc
+@@ -197,6 +197,18 @@ MediaCodecBridge::CreateVideoMediaCodec(
+           color_metadata->max_cll, color_metadata->max_fall));
+     }
+   }
++  // TCL MediaTek (c2.mtk.vp9.decoder) defaults unspecified HD/UHD SDR VP9 to BT.601.
++  // Provide explicit BT.709 limited-range SDR metadata when no HDR metadata is present.
++  if (!j_color_info && video_codec == kSbMediaVideoCodecVp9 &&
++      (frame_size_hint.width >= 1280 || frame_size_hint.height >= 720) &&
++      (!color_metadata ||
++       (color_metadata->primaries == kSbMediaPrimaryIdUnspecified &&
++        color_metadata->transfer == kSbMediaTransferIdUnspecified))) {
++    j_color_info.Reset(Java_ColorInfo_Constructor(
++        env, COLOR_RANGE_LIMITED, COLOR_STANDARD_BT709,
++        COLOR_TRANSFER_SDR_VIDEO, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f,
++        0.0f, 0.0f, 0.0f, 0, 0));
++  }
+ 
+   ScopedJavaLocalRef<jobject> j_create_media_codec_bridge_result(
+       Java_CreateMediaCodecBridgeResult_Constructor(env));
+diff --git a/starboard/android/shared/starboard_bridge.h b/starboard/android/shared/starboard_bridge.h
+index 153496da90a..cf69daf7f66 100644
+--- a/starboard/android/shared/starboard_bridge.h
++++ b/starboard/android/shared/starboard_bridge.h
+@@ -109,12 +109,10 @@ class StarboardBridge {
+ 
+   void HideSplashScreen(JNIEnv* env) const;
+ 
+-  // TizenTube Cobalt APIs
+-  bool InstallAppFromURL(JNIEnv* env, const char* url) const;
++  // AstryxTube Cobalt APIs
+   std::string GetVersion(JNIEnv* env) const;
+   std::string GetArchitecture(JNIEnv* env) const;
+   std::string GetBrandAndModel(JNIEnv* env) const;
+-  void SetFrameRate(JNIEnv* env, float frame_rate) const;
+   void EnterPIP(JNIEnv* env) const;
+   bool HasSystemFeature(JNIEnv* env, const char* feature_name) const;
+   void ShowAlertDialog(JNIEnv* env, const char* title, const char* message) const;
+diff --git a/third_party/blink/renderer/bindings/generated_in_modules.gni b/third_party/blink/renderer/bindings/generated_in_modules.gni
+index 9a52c06e56f..d4bade1b88a 100644
+--- a/third_party/blink/renderer/bindings/generated_in_modules.gni
++++ b/third_party/blink/renderer/bindings/generated_in_modules.gni
+@@ -3257,8 +3257,8 @@ if (is_cobalt) {
+     "$root_gen_dir/third_party/blink/renderer/bindings/modules/v8/v8_h_5_vcc_storage.h",
+     "$root_gen_dir/third_party/blink/renderer/bindings/modules/v8/v8_h_5_vcc_system.cc",
+     "$root_gen_dir/third_party/blink/renderer/bindings/modules/v8/v8_h_5_vcc_system.h",
+-    "$root_gen_dir/third_party/blink/renderer/bindings/modules/v8/v8_h_5_vcc_tizen_tube.cc",
+-    "$root_gen_dir/third_party/blink/renderer/bindings/modules/v8/v8_h_5_vcc_tizen_tube.h",
++    "$root_gen_dir/third_party/blink/renderer/bindings/modules/v8/v8_h_5_vcc_astryx_tube.cc",
++    "$root_gen_dir/third_party/blink/renderer/bindings/modules/v8/v8_h_5_vcc_astryx_tube.h",
+     "$root_gen_dir/third_party/blink/renderer/bindings/modules/v8/v8_metrics_event.cc",
+     "$root_gen_dir/third_party/blink/renderer/bindings/modules/v8/v8_metrics_event.h",
+     "$root_gen_dir/third_party/blink/renderer/bindings/modules/v8/v8_text_to_speech_change_event.cc",
+diff --git a/third_party/blink/renderer/bindings/idl_in_modules.gni b/third_party/blink/renderer/bindings/idl_in_modules.gni
+index fa25b814877..19628ea9279 100644
+--- a/third_party/blink/renderer/bindings/idl_in_modules.gni
++++ b/third_party/blink/renderer/bindings/idl_in_modules.gni
+@@ -1314,7 +1314,7 @@ if (is_cobalt) {
+             "//third_party/blink/renderer/modules/cobalt/h5vcc_settings/h_5_vcc_settings.idl",
+             "//third_party/blink/renderer/modules/cobalt/h5vcc_storage/h_5_vcc_storage.idl",
+             "//third_party/blink/renderer/modules/cobalt/h5vcc_system/h_5_vcc_system.idl",
+-            "//third_party/blink/renderer/modules/cobalt/h5vcc_tizen_tube/h_5_vcc_tizen_tube.idl",
++            "//third_party/blink/renderer/modules/cobalt/h5vcc_astryx_tube/h_5_vcc_astryx_tube.idl",
+             "//third_party/blink/renderer/modules/cobalt/h5vcc_updater/h_5_vcc_updater.idl",
+             "//third_party/blink/renderer/modules/cobalt/h_5_vcc.idl",
+             "//third_party/blink/renderer/modules/cobalt/window_h_5_vcc.idl",
+diff --git a/third_party/blink/renderer/core/dom/document.cc b/third_party/blink/renderer/core/dom/document.cc
+index 285aba907e8..b406cee5526 100644
+--- a/third_party/blink/renderer/core/dom/document.cc
++++ b/third_party/blink/renderer/core/dom/document.cc
+@@ -254,7 +254,9 @@
+ #include "third_party/blink/renderer/core/html/html_meta_element.h"
+ #include "third_party/blink/renderer/core/html/html_object_element.h"
+ #include "third_party/blink/renderer/core/html/html_plugin_element.h"
++#include "third_party/blink/renderer/core/dom/astryxtube_userscript_data.h"
+ #include "third_party/blink/renderer/core/html/html_script_element.h"
++#include "third_party/blink/renderer/core/script/classic_script.h"
+ #include "third_party/blink/renderer/core/html/html_style_element.h"
+ #include "third_party/blink/renderer/core/html/html_title_element.h"
+ #include "third_party/blink/renderer/core/html/html_unknown_element.h"
+@@ -4010,45 +4012,21 @@ void Document::ImplicitClose() {
+ 
+   load_event_progress_ = kLoadEventInProgress;
+ 
+-  // TizenTube userscript injection.
+-  if (IsA<HTMLDocument>(this)) {
+-    Element* script_container = head();
+-
+-    if (!script_container) {
+-      script_container = documentElement();
+-    }
+-
+-    if (script_container) {
+-      auto* script = CreateRawElement(html_names::kScriptTag);
+-
+-      double epoch_time = base::Time::Now().InMillisecondsFSinceUnixEpochIgnoringNull();
+-      std::string url =
+-        std::string("https://cdn.jsdelivr.net/npm/@foxreis/tizentube/dist/userScript.js?v=")
+-        + std::to_string(epoch_time);
+-
+-      script->setAttribute(html_names::kSrcAttr, AtomicString(url.c_str()));
+-
+-      script_container->appendChild(script);
+-
+-      // Request to cdn.jsdelivr.net with HEAD method to see if JSDelivr is reachable.
+-      auto* request_script = CreateRawElement(html_names::kScriptTag);
+-      // Use a small script to check if the JSDelivr is reachable.
+-      std::string check_script = R"(
+-      const errMsg = 'JSDelivr is not reachable, TizenTube userscript will not be loaded. This can happen due to network issues (such as your DNS server not resolving cdn.jsdelivr.net) or if your ISP is blocking access to JSDelivr.';
+-        fetch('https://cdn.jsdelivr.net/npm/@foxreis/tizentube/dist/userScript.js', { method: 'HEAD' })
+-          .then(response => {
+-            if (!response.ok) {
+-              console.error('JSDelivr is not reachable. Status:', response.status);
+-              h5vcc.tizentube.ShowAlertDialog('Error', errMsg);
+-            }
+-          })
+-          .catch(error => {
+-            h5vcc.tizentube.ShowAlertDialog('Error', errMsg);
+-          });
+-      )";
+-      request_script->setTextContent(AtomicString(check_script.c_str()));
+-      script_container->appendChild(request_script);
+-    }
++  // AstryxTube bundled userscript injection (zero CDN latency, CSP-safe, main-frame HTTPS YouTube only).
++  const bool is_youtube_main_document =
++      IsA<HTMLDocument>(this) && IsInOutermostMainFrame() &&
++      !IsInitialEmptyDocument() && domWindow() && url_.ProtocolIs("https") &&
++      [&]() {
++        const String host = url_.Host().ToString();
++        return host == "www.youtube.com" || host == "youtube.com" ||
++               host.EndsWith(".youtube.com");
++      }();
++  if (is_youtube_main_document) {
++    ClassicScript* astryx_script = ClassicScript::CreateUnspecifiedScript(
++        String::FromUTF8(kAstryxTubeUserScript),
++        ScriptSourceLocationType::kInternal,
++        SanitizeScriptErrors::kDoNotSanitize);
++    astryx_script->RunScript(domWindow());
+   }
+ 
+   // We have to clear the parser, in case someone document.write()s from the
+diff --git a/third_party/blink/renderer/core/frame/csp/content_security_policy.cc b/third_party/blink/renderer/core/frame/csp/content_security_policy.cc
+index 986979b3063..72992201aa6 100644
+--- a/third_party/blink/renderer/core/frame/csp/content_security_policy.cc
++++ b/third_party/blink/renderer/core/frame/csp/content_security_policy.cc
+@@ -903,16 +903,32 @@ bool ContentSecurityPolicy::AllowFromSource(
+ 
+   CSPCheckResult result = CSPCheckResult::Allowed();
+ 
+-  // Add an allow list array
+-  const Vector<std::string> kAllowList = {
+-      "cdn.jsdelivr.net",
+-      "api.github.com",
+-      "sponsor.ajay.app",
+-      "dearrow-thumb.ajay.app",
+-      "tizentube.app"
++  // Scope AstryxTube CSP allowlist strictly to HTTPS YouTube documents and
++  // SponsorBlock/DeArrow HTTPS endpoints (no CDN/GitHub/third-party script bypasses).
++  auto is_astryxtube_csp_allowlisted = [&]() -> bool {
++    if (!delegate_ || !delegate_->GetSecurityOrigin() ||
++        delegate_->GetSecurityOrigin()->IsOpaque() ||
++        delegate_->GetSecurityOrigin()->Protocol() != "https") {
++      return false;
++    }
++    const std::string doc_host = delegate_->GetSecurityOrigin()->Host().Utf8();
++    if (doc_host != "youtube.com" && doc_host != "www.youtube.com" &&
++        !doc_host.ends_with(".youtube.com")) {
++      return false;
++    }
++    if (!url.ProtocolIs("https")) {
++      return false;
++    }
++    if (type != CSPDirectiveName::ConnectSrc &&
++        type != CSPDirectiveName::ImgSrc) {
++      return false;
++    }
++    const std::string target_host = url.Host().Utf8();
++    return target_host == "sponsor.ajay.app" ||
++           target_host == "dearrow-thumb.ajay.app";
+   };
+ 
+-  if (kAllowList.Contains(url.Host().Utf8())) {
++  if (is_astryxtube_csp_allowlisted()) {
+     return true;
+   }
+ 
+diff --git a/third_party/blink/renderer/modules/BUILD.gn b/third_party/blink/renderer/modules/BUILD.gn
+index c6599d50f1f..50895b091d5 100644
+--- a/third_party/blink/renderer/modules/BUILD.gn
++++ b/third_party/blink/renderer/modules/BUILD.gn
+@@ -212,7 +212,7 @@ component("modules") {
+       "//third_party/blink/renderer/modules/cobalt/h5vcc_settings",
+       "//third_party/blink/renderer/modules/cobalt/h5vcc_storage",
+       "//third_party/blink/renderer/modules/cobalt/h5vcc_system",
+-      "//third_party/blink/renderer/modules/cobalt/h5vcc_tizen_tube",
++      "//third_party/blink/renderer/modules/cobalt/h5vcc_astryx_tube",
+       "//third_party/blink/renderer/modules/cobalt/h5vcc_updater",
+     ]
+ 
+diff --git a/third_party/blink/renderer/modules/cobalt/BUILD.gn b/third_party/blink/renderer/modules/cobalt/BUILD.gn
+index 8b775f4708f..876b68d885e 100644
+--- a/third_party/blink/renderer/modules/cobalt/BUILD.gn
++++ b/third_party/blink/renderer/modules/cobalt/BUILD.gn
+@@ -34,7 +34,7 @@ blink_modules_sources("h_5_vcc") {
+     "//third_party/blink/renderer/modules/cobalt/h5vcc_settings",
+     "//third_party/blink/renderer/modules/cobalt/h5vcc_storage",
+     "//third_party/blink/renderer/modules/cobalt/h5vcc_system",
+-    "//third_party/blink/renderer/modules/cobalt/h5vcc_tizen_tube",
++    "//third_party/blink/renderer/modules/cobalt/h5vcc_astryx_tube",
+     "//third_party/blink/renderer/modules/cobalt/h5vcc_updater",
+ 
+     # //third_party/blink/renderer/modules/cobalt/on_screen_keyboard is not
+diff --git a/third_party/blink/renderer/modules/cobalt/h5vcc_astryx_tube/BUILD.gn b/third_party/blink/renderer/modules/cobalt/h5vcc_astryx_tube/BUILD.gn
+new file mode 100644
+index 00000000000..58e3fba6478
+--- /dev/null
++++ b/third_party/blink/renderer/modules/cobalt/h5vcc_astryx_tube/BUILD.gn
+@@ -0,0 +1,13 @@
++import("//third_party/blink/renderer/modules/modules.gni")
++
++blink_modules_sources("h5vcc_astryx_tube") {
++  sources = [
++    "h_5_vcc_astryx_tube.cc",
++    "h_5_vcc_astryx_tube.h",
++  ]
++
++  deps = [ "//cobalt/browser/h5vcc_astryxtube/public/mojom:mojom_blink" ]
++  if (is_android) {
++    deps += [ "//starboard/android/shared:starboard_platform" ]
++  }
++}
+diff --git a/third_party/blink/renderer/modules/cobalt/h5vcc_astryx_tube/h_5_vcc_astryx_tube.cc b/third_party/blink/renderer/modules/cobalt/h5vcc_astryx_tube/h_5_vcc_astryx_tube.cc
+new file mode 100644
+index 00000000000..418daf9ef68
+--- /dev/null
++++ b/third_party/blink/renderer/modules/cobalt/h5vcc_astryx_tube/h_5_vcc_astryx_tube.cc
+@@ -0,0 +1,178 @@
++#include "third_party/blink/renderer/modules/cobalt/h5vcc_astryx_tube/h_5_vcc_astryx_tube.h"
++
++#include "build/build_config.h"
++#include "third_party/blink/public/platform/browser_interface_broker_proxy.h"
++#include "third_party/blink/renderer/core/dom/dom_exception.h"
++#include "third_party/blink/renderer/core/execution_context/execution_context.h"
++#include "third_party/blink/renderer/core/frame/local_dom_window.h"
++#include "third_party/blink/renderer/platform/bindings/exception_state.h"
++#include "third_party/blink/renderer/platform/weborigin/security_origin.h"
++#include "third_party/blink/renderer/platform/wtf/functional.h"
++#include "third_party/blink/renderer/platform/wtf/text/wtf_string.h"
++
++#if BUILDFLAG(IS_ANDROID)
++#include "base/android/jni_android.h"
++#include "starboard/android/shared/starboard_bridge.h"
++#endif  // BUILDFLAG(IS_ANDROID)
++
++namespace blink {
++
++H5vccAstryxTube::H5vccAstryxTube(LocalDOMWindow& window)
++    : ExecutionContextLifecycleObserver(window.GetExecutionContext()),
++      service_(window.GetExecutionContext()) {}
++
++void H5vccAstryxTube::ContextDestroyed() {
++  service_.reset();
++}
++
++void H5vccAstryxTube::OnConnectionError() {
++  service_.reset();
++}
++
++bool H5vccAstryxTube::IsTrustedOrigin() const {
++  auto* context = GetExecutionContext();
++  if (!context) {
++    return false;
++  }
++  const SecurityOrigin* origin = context->GetSecurityOrigin();
++  if (!origin || origin->IsOpaque() || origin->Protocol() != "https") {
++    return false;
++  }
++  const String host = origin->Host();
++  return host == "youtube.com" || host == "www.youtube.com" ||
++         host.EndsWith(".youtube.com");
++}
++
++WTF::String H5vccAstryxTube::GetVersion(ScriptState* script_state,
++                                        ExceptionState& exception_state) {
++  if (!IsTrustedOrigin()) {
++    return "";
++  }
++#if BUILDFLAG(IS_ANDROID)
++  auto* bridge = starboard::StarboardBridge::GetInstance();
++  if (!bridge) {
++    return "";
++  }
++  auto* env = base::android::AttachCurrentThread();
++  return String::FromUTF8(bridge->GetVersion(env));
++#else
++  return "1.0.0";
++#endif
++}
++
++WTF::String H5vccAstryxTube::GetArchitecture(ScriptState* script_state,
++                                             ExceptionState& exception_state) {
++  if (!IsTrustedOrigin()) {
++    return "unknown";
++  }
++#if BUILDFLAG(IS_ANDROID)
++  auto* bridge = starboard::StarboardBridge::GetInstance();
++  if (!bridge) {
++    return "unknown";
++  }
++  auto* env = base::android::AttachCurrentThread();
++  return String::FromUTF8(bridge->GetArchitecture(env));
++#else
++  return "unknown";
++#endif
++}
++
++void H5vccAstryxTube::EnterPIP() {
++  if (!IsTrustedOrigin()) {
++    return;
++  }
++#if BUILDFLAG(IS_ANDROID)
++  auto* bridge = starboard::StarboardBridge::GetInstance();
++  if (!bridge) {
++    return;
++  }
++  auto* env = base::android::AttachCurrentThread();
++  bridge->EnterPIP(env);
++#endif
++}
++
++bool H5vccAstryxTube::EnsureReceiverIsBound() {
++  if (service_.is_bound()) {
++    return true;
++  }
++  auto* execution_context = GetExecutionContext();
++  if (!execution_context) {
++    return false;
++  }
++  auto task_runner =
++      execution_context->GetTaskRunner(TaskType::kMiscPlatformAPI);
++  execution_context->GetBrowserInterfaceBroker().GetInterface(
++      service_.BindNewPipeAndPassReceiver(task_runner));
++  service_.set_disconnect_handler(WTF::BindOnce(
++      &H5vccAstryxTube::OnConnectionError, WrapWeakPersistent(this)));
++  return service_.is_bound();
++}
++
++bool H5vccAstryxTube::SetUserAgent(ScriptState* script_state,
++                                   const WTF::String& user_agent,
++                                   ExceptionState& exception_state) {
++  if (!IsTrustedOrigin()) {
++    return false;
++  }
++  if (user_agent.IsNull() || user_agent.empty() || user_agent.length() > 512) {
++    exception_state.ThrowTypeError("Invalid user agent");
++    return false;
++  }
++  if (!EnsureReceiverIsBound()) {
++    exception_state.ThrowDOMException(
++        DOMExceptionCode::kNotSupportedError,
++        "Unable to connect to h5vcc_astryxtube service");
++    return false;
++  }
++  service_->SetUserAgent(user_agent);
++  return true;
++}
++
++bool H5vccAstryxTube::HasSystemFeature(ScriptState* script_state,
++                                       const WTF::String& feature_name,
++                                       ExceptionState& exception_state) {
++  if (!IsTrustedOrigin()) {
++    return false;
++  }
++  if (feature_name.IsNull() || feature_name.empty()) {
++    exception_state.ThrowTypeError("Feature name cannot be empty");
++    return false;
++  }
++#if BUILDFLAG(IS_ANDROID)
++  auto* bridge = starboard::StarboardBridge::GetInstance();
++  if (!bridge) {
++    return false;
++  }
++  auto* env = base::android::AttachCurrentThread();
++  std::string utf8 = feature_name.Utf8();
++  return bridge->HasSystemFeature(env, utf8.c_str());
++#else
++  return false;
++#endif
++}
++
++void H5vccAstryxTube::ShowAlertDialog(const WTF::String& title,
++                                      const WTF::String& message) {
++  if (!IsTrustedOrigin() || title.IsNull() || title.empty() ||
++      message.IsNull() || message.empty()) {
++    return;
++  }
++#if BUILDFLAG(IS_ANDROID)
++  auto* bridge = starboard::StarboardBridge::GetInstance();
++  if (!bridge) {
++    return;
++  }
++  auto* env = base::android::AttachCurrentThread();
++  std::string title_utf8 = title.Utf8();
++  std::string msg_utf8 = message.Utf8();
++  bridge->ShowAlertDialog(env, title_utf8.c_str(), msg_utf8.c_str());
++#endif
++}
++
++void H5vccAstryxTube::Trace(Visitor* visitor) const {
++  visitor->Trace(service_);
++  ScriptWrappable::Trace(visitor);
++  ExecutionContextLifecycleObserver::Trace(visitor);
++}
++
++}  // namespace blink
+diff --git a/third_party/blink/renderer/modules/cobalt/h5vcc_astryx_tube/h_5_vcc_astryx_tube.h b/third_party/blink/renderer/modules/cobalt/h5vcc_astryx_tube/h_5_vcc_astryx_tube.h
+new file mode 100644
+index 00000000000..c3de57abfe7
+--- /dev/null
++++ b/third_party/blink/renderer/modules/cobalt/h5vcc_astryx_tube/h_5_vcc_astryx_tube.h
+@@ -0,0 +1,52 @@
++#ifndef THIRD_PARTY_BLINK_RENDERER_MODULES_COBALT_H5VCC_ASTRYX_TUBE_H_5_VCC_ASTRYX_TUBE_H_
++#define THIRD_PARTY_BLINK_RENDERER_MODULES_COBALT_H5VCC_ASTRYX_TUBE_H_5_VCC_ASTRYX_TUBE_H_
++
++#include "cobalt/browser/h5vcc_astryxtube/public/mojom/h5vcc_astryxtube.mojom-blink.h"
++#include "third_party/blink/renderer/core/execution_context/execution_context_lifecycle_observer.h"
++#include "third_party/blink/renderer/modules/modules_export.h"
++#include "third_party/blink/renderer/platform/bindings/script_wrappable.h"
++#include "third_party/blink/renderer/platform/mojo/heap_mojo_remote.h"
++#include "third_party/blink/renderer/platform/wtf/text/wtf_string.h"
++
++namespace blink {
++
++class ExceptionState;
++class LocalDOMWindow;
++class ScriptState;
++
++class MODULES_EXPORT H5vccAstryxTube final
++    : public ScriptWrappable,
++      public ExecutionContextLifecycleObserver {
++  DEFINE_WRAPPERTYPEINFO();
++
++ public:
++  explicit H5vccAstryxTube(LocalDOMWindow&);
++
++  void ContextDestroyed() override;
++
++  WTF::String GetVersion(ScriptState* script_state,
++                         ExceptionState& exception_state);
++  WTF::String GetArchitecture(ScriptState* script_state,
++                              ExceptionState& exception_state);
++  void EnterPIP();
++  bool SetUserAgent(ScriptState* script_state,
++                    const WTF::String& user_agent,
++                    ExceptionState& exception_state);
++  bool HasSystemFeature(ScriptState* script_state,
++                        const WTF::String& feature_name,
++                        ExceptionState& exception_state);
++  void ShowAlertDialog(const WTF::String& title, const WTF::String& message);
++
++  void Trace(Visitor*) const override;
++
++ private:
++  bool IsTrustedOrigin() const;
++  bool EnsureReceiverIsBound();
++  void OnConnectionError();
++
++  HeapMojoRemote<h5vcc_astryxtube::mojom::blink::H5vccAstryxTube> service_;
++};
++
++}  // namespace blink
++
++#endif  // THIRD_PARTY_BLINK_RENDERER_MODULES_COBALT_H5VCC_ASTRYX_TUBE_H_5_VCC_ASTRYX_TUBE_H_
+diff --git a/third_party/blink/renderer/modules/cobalt/h5vcc_astryx_tube/h_5_vcc_astryx_tube.idl b/third_party/blink/renderer/modules/cobalt/h5vcc_astryx_tube/h_5_vcc_astryx_tube.idl
+new file mode 100644
+index 00000000000..64c7c12cda3
+--- /dev/null
++++ b/third_party/blink/renderer/modules/cobalt/h5vcc_astryx_tube/h_5_vcc_astryx_tube.idl
+@@ -0,0 +1,16 @@
++[
++    Exposed=Window,
++    SecureContext
++]
++interface H5vccAstryxTube {
++  [CallWith=ScriptState, RaisesException]
++  DOMString GetVersion();
++  [CallWith=ScriptState, RaisesException]
++  DOMString GetArchitecture();
++  void EnterPIP();
++  [CallWith=ScriptState, RaisesException]
++  boolean SetUserAgent(DOMString user_agent);
++  [CallWith=ScriptState, RaisesException]
++  boolean HasSystemFeature(DOMString feature_name);
++  void ShowAlertDialog(DOMString title, DOMString message);
++};
+diff --git a/third_party/blink/renderer/modules/cobalt/h5vcc_tizen_tube/BUILD.gn b/third_party/blink/renderer/modules/cobalt/h5vcc_tizen_tube/BUILD.gn
+deleted file mode 100644
+index 41ca8374042..00000000000
+--- a/third_party/blink/renderer/modules/cobalt/h5vcc_tizen_tube/BUILD.gn
++++ /dev/null
+@@ -1,24 +0,0 @@
+-# Copyright 2026 Reis Can (reisxd). All Rights Reserved.
+-#
+-# Licensed under the Apache License, Version 2.0 (the "License");
+-# you may not use this file except in compliance with the License.
+-# You may obtain a copy of the License at
+-#
+-#     http://www.apache.org/licenses/LICENSE-2.0
+-#
+-# Unless required by applicable law or agreed to in writing, software
+-# distributed under the License is distributed on an "AS IS" BASIS,
+-# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+-# See the License for the specific language governing permissions and
+-# limitations under the License.
+-
+-import("//third_party/blink/renderer/modules/modules.gni")
+-
+-blink_modules_sources("h5vcc_tizen_tube") {
+-  sources = [
+-    "h_5_vcc_tizen_tube.cc",
+-    "h_5_vcc_tizen_tube.h",
+-  ]
+-
+-  deps = [ "//cobalt/browser/h5vcc_tizentube/public/mojom:mojom_blink", "//starboard/android/shared:starboard_platform" ]
+-}
+diff --git a/third_party/blink/renderer/modules/cobalt/h5vcc_tizen_tube/h_5_vcc_tizen_tube.cc b/third_party/blink/renderer/modules/cobalt/h5vcc_tizen_tube/h_5_vcc_tizen_tube.cc
+deleted file mode 100644
+index e8e9558783c..00000000000
+--- a/third_party/blink/renderer/modules/cobalt/h5vcc_tizen_tube/h_5_vcc_tizen_tube.cc
++++ /dev/null
+@@ -1,187 +0,0 @@
+-// Copyright 2026 Reis Can (reisxd). All Rights Reserved.
+-//
+-// Licensed under the Apache License, Version 2.0 (the "License");
+-// you may not use this file except in compliance with the License.
+-// You may obtain a copy of the License at
+-//
+-//     http://www.apache.org/licenses/LICENSE-2.0
+-//
+-// Unless required by applicable law or agreed to in writing, software
+-// distributed under the License is distributed on an "AS IS" BASIS,
+-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+-// See the License for the specific language governing permissions and
+-// limitations under the License.
+-
+-#include "third_party/blink/renderer/modules/cobalt/h5vcc_tizen_tube/h_5_vcc_tizen_tube.h"
+-
+-#include "third_party/blink/public/platform/browser_interface_broker_proxy.h"
+-#include "third_party/blink/renderer/bindings/core/v8/script_promise.h"
+-#include "third_party/blink/renderer/bindings/core/v8/script_promise_resolver.h"
+-#include "third_party/blink/renderer/bindings/core/v8/script_promise.h"
+-#include "third_party/blink/renderer/bindings/core/v8/script_promise_resolver.h"
+-#include "third_party/blink/renderer/core/dom/dom_exception.h"
+-#include "third_party/blink/renderer/core/execution_context/execution_context.h"
+-#include "third_party/blink/renderer/core/frame/local_dom_window.h"
+-#include "third_party/blink/renderer/platform/bindings/exception_state.h"
+-#include "third_party/blink/renderer/platform/wtf/functional.h"
+-#include "third_party/blink/renderer/platform/wtf/text/wtf_string.h"
+-#if BUILDFLAG(IS_ANDROID)
+-#include "base/android/jni_android.h"
+-#include "base/android/jni_string.h"
+-#include "base/android/scoped_java_ref.h"
+-#include "starboard/android/shared/starboard_bridge.h"
+-#endif  // BUILDFLAG(IS_ANDROID)
+-
+-namespace blink {
+-
+-H5vccTizenTube::H5vccTizenTube(LocalDOMWindow& window)
+-    : ExecutionContextLifecycleObserver(window.GetExecutionContext()),
+-      service_(window.GetExecutionContext()) {}
+-
+-void H5vccTizenTube::ContextDestroyed() {
+-  service_.reset();
+-}
+-
+-void H5vccTizenTube::OnConnectionError() {
+-  service_.reset();
+-}
+-
+-WTF::String H5vccTizenTube::GetVersion(
+-    ScriptState* script_state,
+-    ExceptionState& exception_state) {
+-#if BUILDFLAG(IS_ANDROID)
+-  auto* env = base::android::AttachCurrentThread();
+-  starboard::StarboardBridge* bridge = starboard::StarboardBridge::GetInstance();
+-  std::string version =
+-      bridge->GetVersion(env);
+-  return String::FromUTF8(version.c_str());
+-#else
+-  return "";
+-#endif // BUILDFLAG(IS_ANDROID)
+-}
+-
+-WTF::String H5vccTizenTube::GetArchitecture(
+-    ScriptState* script_state,
+-    ExceptionState& exception_state) {
+-#if BUILDFLAG(IS_ANDROID)
+-  auto* env = base::android::AttachCurrentThread();
+-  starboard::StarboardBridge* bridge = starboard::StarboardBridge::GetInstance();
+-  std::string architecture =
+-      bridge->GetArchitecture(env);
+-  return String::FromUTF8(architecture.c_str());
+-#else
+-  return "Unknown";
+-#endif // BUILDFLAG(IS_ANDROID)
+-}
+-
+-bool H5vccTizenTube::InstallAppFromURL(
+-    ScriptState* script_state,
+-    const String& url,
+-    ExceptionState& exception_state) {
+-#if BUILDFLAG(IS_ANDROID)
+-  auto* env = base::android::AttachCurrentThread();
+-  starboard::StarboardBridge* bridge = starboard::StarboardBridge::GetInstance();
+-  bridge->InstallAppFromURL(env, url.Utf8().data());
+-  return true;
+-#else
+-  return false;
+-#endif // BUILDFLAG(IS_ANDROID)
+-}
+-
+-void H5vccTizenTube::SetFrameRate(float frame_rate) {
+-#if BUILDFLAG(IS_ANDROID)
+-  auto* env = base::android::AttachCurrentThread();
+-  starboard::StarboardBridge* bridge = starboard::StarboardBridge::GetInstance();
+-  bridge->SetFrameRate(env, frame_rate);
+-#endif // BUILDFLAG(IS_ANDROID)
+-}
+-
+-void H5vccTizenTube::EnterPIP() {
+-  #if BUILDFLAG(IS_ANDROID)
+-    auto * env = base::android::AttachCurrentThread();
+-    starboard::StarboardBridge* bridge = starboard::StarboardBridge::GetInstance();
+-    bridge->EnterPIP(env);
+-  #endif // BUILDFLAG(IS_ANDROID)
+-}
+-
+-bool H5vccTizenTube::EnsureReceiverIsBound() {
+-  if (service_.is_bound()) {
+-    return true;
+-  }
+-
+-  auto* execution_context = GetExecutionContext();
+-  if (!execution_context) {
+-    return false;
+-  }
+-
+-  auto task_runner = execution_context->GetTaskRunner(TaskType::kMiscPlatformAPI);
+-  execution_context->GetBrowserInterfaceBroker().GetInterface(
+-      service_.BindNewPipeAndPassReceiver(task_runner));
+-  service_.set_disconnect_handler(WTF::BindOnce(
+-      &H5vccTizenTube::OnConnectionError, WrapWeakPersistent(this)));
+-  return service_.is_bound();
+-}
+-
+-bool H5vccTizenTube::SetUserAgent(
+-    ScriptState* script_state,
+-    const WTF::String& user_agent,
+-    ExceptionState& exception_state) {
+-  if (user_agent.IsNull() || user_agent.length() == 0) {
+-    exception_state.ThrowTypeError("User agent cannot be empty");
+-    return false;
+-  }
+-
+-  if (!EnsureReceiverIsBound()) {
+-    exception_state.ThrowDOMException(DOMExceptionCode::kNotSupportedError,
+-                                      "Unable to connect to h5vcc_tizentube service");
+-    return false;
+-  }
+-
+-  service_->SetUserAgent(user_agent.Utf8().data());
+-  return true;
+-}
+-
+-bool H5vccTizenTube::HasSystemFeature(
+-    ScriptState* script_state,
+-    const WTF::String& feature_name,
+-    ExceptionState& exception_state) {
+-  if (feature_name.IsNull() || feature_name.length() == 0) {
+-    exception_state.ThrowTypeError("Feature name cannot be empty");
+-    return false;
+-  }
+-
+-  #if BUILDFLAG(IS_ANDROID)
+-    auto* env = base::android::AttachCurrentThread();
+-    starboard::StarboardBridge* bridge = starboard::StarboardBridge::GetInstance();
+-    bool has_feature = bridge->HasSystemFeature(env, feature_name.Utf8().data());
+-    return has_feature;
+-  #else
+-  return false;
+-  #endif // BUILDFLAG(IS_ANDROID)
+-}
+-
+-void H5vccTizenTube::ShowAlertDialog(
+-    const WTF::String& title,
+-    const WTF::String& message) {
+-  if (title.IsNull() || title.length() == 0) {
+-    return;
+-  }
+-
+-  if (message.IsNull() || message.length() == 0) {
+-    return;
+-  }
+-
+-  #if BUILDFLAG(IS_ANDROID)
+-    auto* env = base::android::AttachCurrentThread();
+-    starboard::StarboardBridge* bridge = starboard::StarboardBridge::GetInstance();
+-    bridge->ShowAlertDialog(env, title.Utf8().data(), message.Utf8().data());
+-  #endif // BUILDFLAG(IS_ANDROID)
+-}
+-
+-void H5vccTizenTube::Trace(Visitor* visitor) const {
+-  visitor->Trace(service_);
+-  ScriptWrappable::Trace(visitor);
+-  ExecutionContextLifecycleObserver::Trace(visitor);
+-}
+-
+-}  // namespace blink
+diff --git a/third_party/blink/renderer/modules/cobalt/h5vcc_tizen_tube/h_5_vcc_tizen_tube.h b/third_party/blink/renderer/modules/cobalt/h5vcc_tizen_tube/h_5_vcc_tizen_tube.h
+deleted file mode 100644
+index ded24242622..00000000000
+--- a/third_party/blink/renderer/modules/cobalt/h5vcc_tizen_tube/h_5_vcc_tizen_tube.h
++++ /dev/null
+@@ -1,85 +0,0 @@
+-// Copyright 2026 Reis Can (reisxd). All Rights Reserved.
+-//
+-// Licensed under the Apache License, Version 2.0 (the "License");
+-// you may not use this file except in compliance with the License.
+-// You may obtain a copy of the License at
+-//
+-//     http://www.apache.org/licenses/LICENSE-2.0
+-//
+-// Unless required by applicable law or agreed to in writing, software
+-// distributed under the License is distributed on an "AS IS" BASIS,
+-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+-// See the License for the specific language governing permissions and
+-// limitations under the License.
+-
+-#ifndef THIRD_PARTY_BLINK_RENDERER_MODULES_COBALT_H5VCC_TIZENTUBE_H_5_VCC_TIZENTUBE_H_
+-#define THIRD_PARTY_BLINK_RENDERER_MODULES_COBALT_H5VCC_TIZENTUBE_H_5_VCC_TIZENTUBE_H_
+-
+-#include <optional>
+-
+-#include "cobalt/browser/h5vcc_tizentube/public/mojom/h5vcc_tizentube.mojom-blink.h"
+-#include "third_party/blink/renderer/bindings/core/v8/idl_types.h"
+-#include "third_party/blink/renderer/bindings/core/v8/script_promise.h"
+-#include "third_party/blink/renderer/bindings/core/v8/script_promise_resolver.h"
+-#include "third_party/blink/renderer/bindings/core/v8/v8_union_long_string.h"
+-#include "third_party/blink/renderer/core/execution_context/execution_context_lifecycle_observer.h"
+-#include "third_party/blink/renderer/modules/modules_export.h"
+-#include "third_party/blink/renderer/platform/bindings/script_wrappable.h"
+-#include "third_party/blink/renderer/platform/heap/collection_support/heap_hash_set.h"
+-#include "third_party/blink/renderer/platform/mojo/heap_mojo_remote.h"
+-
+-namespace blink {
+-
+-class ExceptionState;
+-class LocalDOMWindow;
+-class ScriptState;
+-
+-class MODULES_EXPORT H5vccTizenTube final
+-    : public ScriptWrappable,
+-      public ExecutionContextLifecycleObserver {
+-  DEFINE_WRAPPERTYPEINFO();
+-
+- public:
+-  explicit H5vccTizenTube(LocalDOMWindow&);
+-
+-  void ContextDestroyed() override;
+-
+-  // Web-exposed interface:
+-
+-  bool InstallAppFromURL(
+-      ScriptState* script_state, const WTF::String& url,
+-      ExceptionState& exception_state);
+-
+-  WTF::String GetVersion(ScriptState* script_state,
+-                                      ExceptionState& exception_state);
+-
+-  WTF::String GetArchitecture(ScriptState* script_state,
+-                             ExceptionState& exception_state);
+-
+-  void SetFrameRate(float frame_rate);
+-  void EnterPIP();
+-  bool SetUserAgent(ScriptState* script_state,
+-                    const WTF::String& user_agent,
+-                    ExceptionState& exception_state);
+-  bool HasSystemFeature(ScriptState* script_state,
+-                        const WTF::String& feature_name,
+-                        ExceptionState& exception_state);
+-  void ShowAlertDialog(const WTF::String& title,
+-                        const WTF::String& message);
+-
+-  bool EnsureReceiverIsBound();
+-
+-  HeapMojoRemote<h5vcc_tizentube::mojom::blink::H5vccTizentube> service_;
+-
+-  void OnConnectionError();
+-
+-  // Trace method.
+-  void Trace(Visitor*) const override;
+-
+- private:
+-
+-};
+-
+-}  // namespace blink
+-
+-#endif  // THIRD_PARTY_BLINK_RENDERER_MODULES_COBALT_H5VCC_TIZENTUBE_H_5_VCC_TIZENTUBE_H_
+diff --git a/third_party/blink/renderer/modules/cobalt/h5vcc_tizen_tube/h_5_vcc_tizen_tube.idl b/third_party/blink/renderer/modules/cobalt/h5vcc_tizen_tube/h_5_vcc_tizen_tube.idl
+deleted file mode 100644
+index f808dfd2c47..00000000000
+--- a/third_party/blink/renderer/modules/cobalt/h5vcc_tizen_tube/h_5_vcc_tizen_tube.idl
++++ /dev/null
+@@ -1,33 +0,0 @@
+-// Copyright 2026 Reis Can (reisxd). All Rights Reserved.
+-//
+-// Licensed under the Apache License, Version 2.0 (the "License");
+-// you may not use this file except in compliance with the License.
+-// You may obtain a copy of the License at
+-//
+-//     http://www.apache.org/licenses/LICENSE-2.0
+-//
+-// Unless required by applicable law or agreed to in writing, software
+-// distributed under the License is distributed on an "AS IS" BASIS,
+-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+-// See the License for the specific language governing permissions and
+-// limitations under the License.
+-
+-[
+-    Exposed=Window,
+-    SecureContext
+-]
+-interface H5vccTizenTube {
+-  [CallWith=ScriptState, RaisesException]
+-  boolean InstallAppFromURL(DOMString url);
+-  [CallWith=ScriptState, RaisesException]
+-  DOMString GetVersion();
+-  [CallWith=ScriptState, RaisesException]
+-  DOMString GetArchitecture();
+-  void SetFrameRate(float frame_rate);
+-  void EnterPIP();
+-  [CallWith=ScriptState, RaisesException]
+-  boolean SetUserAgent(DOMString user_agent);
+-  [CallWith=ScriptState, RaisesException]
+-  boolean HasSystemFeature(DOMString feature_name);
+-  void ShowAlertDialog(DOMString title, DOMString message);
+-};
+diff --git a/third_party/blink/renderer/modules/cobalt/h_5_vcc.cc b/third_party/blink/renderer/modules/cobalt/h_5_vcc.cc
+index 4e7fa1185ab..78034f4f1cf 100644
+--- a/third_party/blink/renderer/modules/cobalt/h_5_vcc.cc
++++ b/third_party/blink/renderer/modules/cobalt/h_5_vcc.cc
+@@ -25,7 +25,7 @@
+ #include "third_party/blink/renderer/modules/cobalt/h5vcc_settings/h_5_vcc_settings.h"
+ #include "third_party/blink/renderer/modules/cobalt/h5vcc_storage/h_5_vcc_storage.h"
+ #include "third_party/blink/renderer/modules/cobalt/h5vcc_system/h_5_vcc_system.h"
+-#include "third_party/blink/renderer/modules/cobalt/h5vcc_tizen_tube/h_5_vcc_tizen_tube.h"
++#include "third_party/blink/renderer/modules/cobalt/h5vcc_astryx_tube/h_5_vcc_astryx_tube.h"
+ #include "third_party/blink/renderer/modules/cobalt/h5vcc_updater/h_5_vcc_updater.h"
+ 
+ namespace blink {
+@@ -54,7 +54,7 @@ H5vcc::H5vcc(LocalDOMWindow& window)
+       runtime_(MakeGarbageCollected<H5vccRuntime>(window)),
+       storage_(MakeGarbageCollected<H5vccStorage>(window)),
+       settings_(MakeGarbageCollected<H5vccSettings>(window)),
+-      tizentube_(MakeGarbageCollected<H5vccTizenTube>(window)),
++      astryxtube_(MakeGarbageCollected<H5vccAstryxTube>(window)),
+       updater_(MakeGarbageCollected<H5vccUpdater>(window)),
+       native_stability_(MakeGarbageCollected<H5vccNativeStability>(window)) {}
+ 
+@@ -68,7 +68,7 @@ void H5vcc::Trace(Visitor* visitor) const {
+   visitor->Trace(runtime_);
+   visitor->Trace(storage_);
+   visitor->Trace(settings_);
+-  visitor->Trace(tizentube_);
++  visitor->Trace(astryxtube_);
+   visitor->Trace(updater_);
+   visitor->Trace(native_stability_);
+   Supplement<LocalDOMWindow>::Trace(visitor);
+diff --git a/third_party/blink/renderer/modules/cobalt/h_5_vcc.h b/third_party/blink/renderer/modules/cobalt/h_5_vcc.h
+index 0d1c5d9b974..ac64c1c0af4 100644
+--- a/third_party/blink/renderer/modules/cobalt/h_5_vcc.h
++++ b/third_party/blink/renderer/modules/cobalt/h_5_vcc.h
+@@ -34,7 +34,7 @@ class H5vccSystem;
+ class H5vccRuntime;
+ class H5vccStorage;
+ class H5vccSettings;
+-class H5vccTizenTube;
++class H5vccAstryxTube;
+ class H5vccUpdater;
+ class H5vccNativeStability;
+ class ScriptState;
+@@ -71,7 +71,7 @@ class MODULES_EXPORT H5vcc final : public ScriptWrappable,
+ 
+   H5vccNativeStability* nativeStability() { return native_stability_; }
+ 
+-  H5vccTizenTube* tizentube() { return tizentube_; }
++  H5vccAstryxTube* astryxtube() { return astryxtube_; }
+ 
+   void Trace(Visitor*) const override;
+ 
+@@ -85,7 +85,7 @@ class MODULES_EXPORT H5vcc final : public ScriptWrappable,
+   Member<H5vccRuntime> runtime_;
+   Member<H5vccStorage> storage_;
+   Member<H5vccSettings> settings_;
+-  Member<H5vccTizenTube> tizentube_;
++  Member<H5vccAstryxTube> astryxtube_;
+   Member<H5vccUpdater> updater_;
+   Member<H5vccNativeStability> native_stability_;
+ };
+diff --git a/third_party/blink/renderer/modules/cobalt/h_5_vcc.idl b/third_party/blink/renderer/modules/cobalt/h_5_vcc.idl
+index 97197c0a303..da816ac10dd 100644
+--- a/third_party/blink/renderer/modules/cobalt/h_5_vcc.idl
++++ b/third_party/blink/renderer/modules/cobalt/h_5_vcc.idl
+@@ -27,7 +27,7 @@ interface H5vcc {
+     readonly attribute H5vccRuntime runtime;
+     readonly attribute H5vccStorage storage;
+     readonly attribute H5vccSettings settings;
+-    readonly attribute H5vccTizenTube tizentube;
++    readonly attribute H5vccAstryxTube astryxtube;
+     readonly attribute H5vccUpdater updater;
+     readonly attribute H5vccNativeStability nativeStability;
+     readonly attribute H5vccMemory memory;

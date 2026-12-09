@@ -1,0 +1,7 @@
+node_modules/
+userscript/node_modules/
+userscript/dist/
+out/
+*.apk
+.DS_Store
+*.tmp
