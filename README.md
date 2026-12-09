@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  Package ID: <code>com.astryxtv.tube</code> &nbsp;•&nbsp; Version: <code>1.0.3</code> &nbsp;•&nbsp; Target ABI: <code>armeabi-v7a</code>
+  Package ID: <code>com.astryxtv.tube</code> &nbsp;•&nbsp; Version: <code>1.0.4</code> &nbsp;•&nbsp; Target ABI: <code>armeabi-v7a</code>
 </p>
 
 ---
@@ -31,7 +31,7 @@ AstryxTube is a clean, rebranded, ground-up audited fork of [TizenTube Cobalt](h
   - **Realtime VDEC Scheduling:** Set `MediaFormat.KEY_PRIORITY = 0` unconditionally and floored `KEY_OPERATING_RATE` at `>= 60.0` so MediaTek VDEC never underclocks on 24/25/30 fps videos.
   - Explicit **BT.709 limited-range SDR color metadata** for unspecified HD/UHD VP9 streams on `c2.mtk.vp9.decoder` (prevents washed-out BT.601 fallback while preserving HDR10/HLG/BT.2020).
   - Disabled `EnablePerfettoSystemTracing`, `debuggable`, and `profileable` on release builds.
-  - Replaced redundant VP9 MediaSource/MediaCodec boot splash decoding with an instant static Midnight Nebula branded splash screen.
+  - Replaced redundant VP9 MediaSource/MediaCodec boot splash decoding with an instant static Cyber Cyan branded splash screen.
   - Uses hardware WebCrypto SHA-256 (`aes pmull sha1 sha2`) for SponsorBlock prefix hashing and zero-dependency player controls (removed `esprima` + `estraverse`, Babel Chrome 47 ES5 transpilation, `core-js`, `whatwg-fetch`, `qrcode-npm`, and global `document.body` MutationObservers).
 
 ---
@@ -72,10 +72,10 @@ AstryxTube/
 ## Quick Start
 
 ### Install Prebuilt Release APK
-Download `AstryxTube-arm-v1.0.3.apk` from [GitHub Releases](https://github.com/BurbsKlopek/AstryxTube/releases/latest) and install over ADB:
+Download `AstryxTube-arm-v1.0.4.apk` from [GitHub Releases](https://github.com/BurbsKlopek/AstryxTube/releases/latest) and install over ADB:
 
 ```bash
-./scripts/deploy-tv.sh 192.168.1.200:5555 path/to/AstryxTube-arm-v1.0.3.apk
+./scripts/deploy-tv.sh 192.168.1.200:5555 path/to/AstryxTube-arm-v1.0.4.apk
 ```
 
 ### Build Userscript Only
