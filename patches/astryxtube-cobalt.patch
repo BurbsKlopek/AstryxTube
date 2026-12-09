@@ -1,5 +1,5 @@
 diff --git a/cobalt/android/BUILD.gn b/cobalt/android/BUILD.gn
-index a78eda338b1..ee24ce5d876 100644
+index a78eda338b1..de9a3055dfc 100644
 --- a/cobalt/android/BUILD.gn
 +++ b/cobalt/android/BUILD.gn
 @@ -5,6 +5,15 @@ import("//cobalt/build/configs/cobalt.gni")
@@ -45,8 +45,8 @@ index a78eda338b1..ee24ce5d876 100644
 -  keystore_path = "../../../../.android/debug.keystore"
 -  keystore_name = "androiddebugkey"
 -  keystore_password = "android"
-+  version_code = "104"
-+  version_name = "1.0.4"
++  version_code = "105"
++  version_name = "1.0.5"
 +  keystore_path = astryxtube_keystore_path
 +  keystore_name = astryxtube_keystore_name
 +  keystore_password = astryxtube_keystore_password
@@ -2075,6 +2075,88 @@ index f9668304643..834f5ed9133 100644
      }
    }
  }
+diff --git a/cobalt/android/apk/app/src/main/java/dev/cobalt/media/AudioOutputManager.java b/cobalt/android/apk/app/src/main/java/dev/cobalt/media/AudioOutputManager.java
+index fe96adde4ce..3b4bb48f569 100644
+--- a/cobalt/android/apk/app/src/main/java/dev/cobalt/media/AudioOutputManager.java
++++ b/cobalt/android/apk/app/src/main/java/dev/cobalt/media/AudioOutputManager.java
+@@ -108,7 +108,8 @@ public class AudioOutputManager {
+             // Only flag player recreation (RESTART_PLAYER) if seamless switching is disabled or
+             // there is an active passthrough track that cannot be routed to incompatible sinks.
+             if (AudioOutputManagerJni.get().isSeamlessAudioSwitchingEnabled()
+-                && !hasActivePassthroughTrack(mAudioTrackBridgeList)) {
++                && !hasActivePassthroughTrack(mAudioTrackBridgeList)
++                && !hasActiveTunneledTrack(mAudioTrackBridgeList)) {
+               Log.i(
+                   TAG,
+                   "Audio device %s: %s (%s). Notifying active tracks (RESET_AND_CONTINUE) "
+@@ -238,6 +239,37 @@ public class AudioOutputManager {
+     return false;
+   }
+ 
++  private static boolean hasActiveTunneledTrack(
++      @NonNull List<AudioTrackBridge> audioTrackBridges) {
++    for (AudioTrackBridge bridge : audioTrackBridges) {
++      if (bridge.isTunnelModeEnabled()) {
++        return true;
++      }
++    }
++    return false;
++  }
++
++  private static boolean hasBluetoothAudioOutput(AudioManager audioManager) {
++    if (audioManager == null) {
++      return false;
++    }
++    AudioDeviceInfo[] deviceInfos = audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS);
++    for (AudioDeviceInfo info : deviceInfos) {
++      int type = info.getType();
++      if (type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP
++          || type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO
++          || type == AudioDeviceInfo.TYPE_HEARING_AID) {
++        return true;
++      }
++      if (Build.VERSION.SDK_INT >= 31
++          && (type == AudioDeviceInfo.TYPE_BLE_HEADSET
++              || type == AudioDeviceInfo.TYPE_BLE_SPEAKER)) {
++        return true;
++      }
++    }
++    return false;
++  }
++
+   /** Convert AudioDeviceInfo.TYPE_* to name in String */
+   private static String getDeviceTypeName(int deviceType) {
+     switch (deviceType) {
+@@ -399,6 +431,14 @@ public class AudioOutputManager {
+       }
+     }
+     AudioManager audioManager = (AudioManager) mContext.getSystemService(Context.AUDIO_SERVICE);
++    // Hardware A/V sync tunnel mode (FLAG_HW_AV_SYNC / MediaTek TpcAudioPipeline) stalls 2.5-4s
++    // on load/seek and produces retrograde timestamps when routed over Bluetooth A2DP/BLE audio.
++    // Disable tunnel mode while a Bluetooth output is connected and keep it enabled for TV
++    // speakers, HDMI ARC/eARC, and SPDIF.
++    if (hasBluetoothAudioOutput(audioManager)) {
++      Log.i(TAG, "Disable tunnel mode because Bluetooth audio output device is connected.");
++      return TunnelModeAudioSessionId.NONE;
++    }
+     return audioManager.generateAudioSessionId();
+   }
+ 
+diff --git a/cobalt/android/apk/app/src/main/java/dev/cobalt/media/AudioTrackBridge.java b/cobalt/android/apk/app/src/main/java/dev/cobalt/media/AudioTrackBridge.java
+index 37941cc068a..a88bbd9f3bc 100644
+--- a/cobalt/android/apk/app/src/main/java/dev/cobalt/media/AudioTrackBridge.java
++++ b/cobalt/android/apk/app/src/main/java/dev/cobalt/media/AudioTrackBridge.java
+@@ -84,6 +84,10 @@ public class AudioTrackBridge {
+     return mSampleType;
+   }
+ 
++  public boolean isTunnelModeEnabled() {
++    return mTunnelModeEnabled;
++  }
++
+   private static int getBytesPerSample(int audioFormat) {
+     switch (audioFormat) {
+       case AudioFormat.ENCODING_PCM_16BIT:
 diff --git a/cobalt/android/apk/app/src/main/java/dev/cobalt/media/MediaCodecBridge.java b/cobalt/android/apk/app/src/main/java/dev/cobalt/media/MediaCodecBridge.java
 index d76dcb53336..576041b03fe 100644
 --- a/cobalt/android/apk/app/src/main/java/dev/cobalt/media/MediaCodecBridge.java
@@ -2384,7 +2466,7 @@ index 00000000000..6bc5c12b45b
 +}
 diff --git a/cobalt/browser/h5vcc_astryxtube/h5vcc_astryxtube_impl.cc b/cobalt/browser/h5vcc_astryxtube/h5vcc_astryxtube_impl.cc
 new file mode 100644
-index 00000000000..7b09aa3d71f
+index 00000000000..314f2a0a1f3
 --- /dev/null
 +++ b/cobalt/browser/h5vcc_astryxtube/h5vcc_astryxtube_impl.cc
 @@ -0,0 +1,93 @@
@@ -2445,7 +2527,7 @@ index 00000000000..7b09aa3d71f
 +    return;
 +  }
 +#endif
-+  std::move(callback).Run("1.0.4");
++  std::move(callback).Run("1.0.5");
 +}
 +
 +void H5vccAstryxTubeImpl::GetArchitecture(GetArchitectureCallback callback) {
@@ -3046,6 +3128,48 @@ index 97f6f543d63..c30d814faba 100644
        }
  
        animate(() => console.log('splash animation completed!'));
+diff --git a/media/base/media_switches.cc b/media/base/media_switches.cc
+index fb15a6c1bbc..3b382d22075 100644
+--- a/media/base/media_switches.cc
++++ b/media/base/media_switches.cc
+@@ -506,7 +506,7 @@ BASE_FEATURE(kCobaltAudioWriteDuration,
+ const base::FeatureParam<base::TimeDelta> kAudioWriteDurationLocal{
+     &kCobaltAudioWriteDuration, "AudioWriteDurationLocal", base::Milliseconds(1000)};
+ const base::FeatureParam<base::TimeDelta> kAudioWriteDurationRemote{
+-    &kCobaltAudioWriteDuration, "AudioWriteDurationRemote", base::Microseconds(kSbPlayerWriteDurationRemote)};
++    &kCobaltAudioWriteDuration, "AudioWriteDurationRemote", base::Milliseconds(2000)};
+ #if BUILDFLAG(IS_ANDROID)
+ // When enabled, Cobalt uses AndroidOverlay for SbPlayer, otherwise it uses VideoSurfaceView.
+ BASE_FEATURE(kCobaltUsingAndroidOverlay,
+diff --git a/starboard/android/shared/audio_track_audio_sink_type.cc b/starboard/android/shared/audio_track_audio_sink_type.cc
+index 8a689bf6e83..4ac45335f3d 100644
+--- a/starboard/android/shared/audio_track_audio_sink_type.cc
++++ b/starboard/android/shared/audio_track_audio_sink_type.cc
+@@ -14,6 +14,8 @@
+ 
+ #include "starboard/android/shared/audio_track_audio_sink_type.h"
+ 
++#include <android/api-level.h>
++
+ #include <unistd.h>
+ 
+ #include <algorithm>
+@@ -276,10 +278,12 @@ void AudioTrackAudioSink::AudioThreadFunc() {
+   int64_t last_playback_head_position = 0;
+ 
+ #if !BUILDFLAG(IS_STARBOARD)
+-  bool release_frames_after_audio_starts = features::FeatureList::IsEnabled(
+-      features::kReleaseVideoFramesAfterAudioStarts);
++  bool release_frames_after_audio_starts =
++      android_get_device_api_level() >= 31 ||
++      features::FeatureList::IsEnabled(
++          features::kReleaseVideoFramesAfterAudioStarts);
+ #else
+-  bool release_frames_after_audio_starts = false;
++  bool release_frames_after_audio_starts = android_get_device_api_level() >= 31;
+ #endif
+ 
+   auto reset_and_flush = [&]() {
 diff --git a/starboard/android/shared/base_starboard_bridge.cc b/starboard/android/shared/base_starboard_bridge.cc
 index 7a679a43879..636f84b1162 100644
 --- a/starboard/android/shared/base_starboard_bridge.cc
@@ -3112,6 +3236,32 @@ index 82975ba8dd3..15bb2120dd7 100644
  
  // Whether this platform can map executable memory. This is required for
  // platforms that want to JIT.
+diff --git a/starboard/android/shared/media_capabilities_cache.cc b/starboard/android/shared/media_capabilities_cache.cc
+index ad6d5d96438..ac0d544a849 100644
+--- a/starboard/android/shared/media_capabilities_cache.cc
++++ b/starboard/android/shared/media_capabilities_cache.cc
+@@ -14,6 +14,8 @@
+ 
+ #include "starboard/android/shared/media_capabilities_cache.h"
+ 
++#include <android/api-level.h>
++
+ #include <jni.h>
+ 
+ #include <mutex>
+@@ -342,9 +344,11 @@ bool MediaCapabilitiesCache::IsAv18kCappedAt30() {
+ 
+ #if !BUILDFLAG(IS_STARBOARD)
+   const bool enable_av1_startup_optimization =
++      android_get_device_api_level() >= 31 ||
+       FeatureList::IsEnabled(features::kEnableAv1StartupOptimization);
+ #else
+-  const bool enable_av1_startup_optimization = false;
++  const bool enable_av1_startup_optimization =
++      android_get_device_api_level() >= 31;
+ #endif
+   if (!enable_av1_startup_optimization && !is_av1_opt_enabled_) {
+     return true;
 diff --git a/starboard/android/shared/media_codec_bridge.cc b/starboard/android/shared/media_codec_bridge.cc
 index 3c6b954ffef..dfd00df05a8 100644
 --- a/starboard/android/shared/media_codec_bridge.cc
@@ -3135,6 +3285,35 @@ index 3c6b954ffef..dfd00df05a8 100644
  
    ScopedJavaLocalRef<jobject> j_create_media_codec_bridge_result(
        Java_CreateMediaCodecBridgeResult_Constructor(env));
+diff --git a/starboard/android/shared/media_codec_video_decoder.cc b/starboard/android/shared/media_codec_video_decoder.cc
+index 99b78a71585..c17a90841d2 100644
+--- a/starboard/android/shared/media_codec_video_decoder.cc
++++ b/starboard/android/shared/media_codec_video_decoder.cc
+@@ -104,7 +104,7 @@ class VideoFrameImpl final : public VideoFrame {
+ const int64_t kInitialPrerollTimeout = 250'000;                  // 250ms
+ const int64_t kNeedMoreInputCheckIntervalInTunnelMode = 50'000;  // 50ms
+ 
+-const int kInitialPrerollFrameCount = 8;
++const int kInitialPrerollFrameCount = 4;
+ const int kNonInitialPrerollFrameCount = 1;
+ // According to b/487397946#comment3, after the first non-DECODE_ONLY frame is
+ // rendered, the rest of the playback should play without frame drops. So,
+@@ -345,6 +345,7 @@ MediaCodecVideoDecoder::MediaCodecVideoDecoder(
+           pipeline_config.experimental_features.GetBool(
+               kMediaIgnoreMediaCodecCallbacksDuringFlushing)),
+       ignore_stale_rendered_frames_after_seek_(
++          android_get_device_api_level() >= 31 ||
+           pipeline_config.experimental_features.GetBool(
+               kMediaIgnoreStaleRenderedFramesAfterSeek)),
+       enable_trivial_optimizations_(
+@@ -353,6 +354,7 @@ MediaCodecVideoDecoder::MediaCodecVideoDecoder(
+       enable_ndk_video_(
+           pipeline_config.experimental_features.GetBool(kMediaNdkVideo)),
+       fix_need_more_input_backpressure_(
++          android_get_device_api_level() >= 31 ||
+           pipeline_config.experimental_features.GetBool(
+               kMediaFixNeedMoreInputBackpressure)),
+       max_pending_inputs_size_(pipeline_config.experimental_features
 diff --git a/starboard/android/shared/media_is_video_supported.cc b/starboard/android/shared/media_is_video_supported.cc
 index dcae0e3c20a..d5054c35122 100644
 --- a/starboard/android/shared/media_is_video_supported.cc
@@ -3188,10 +3367,58 @@ index dcae0e3c20a..d5054c35122 100644
  
  }  // namespace starboard
 diff --git a/starboard/android/shared/player_components_factory.cc b/starboard/android/shared/player_components_factory.cc
-index a6844811de8..679ae39cac7 100644
+index a6844811de8..9238d4d8567 100644
 --- a/starboard/android/shared/player_components_factory.cc
 +++ b/starboard/android/shared/player_components_factory.cc
-@@ -285,10 +285,14 @@ class PlayerComponentsFactory : public PlayerComponents::Factory {
+@@ -62,14 +62,16 @@ namespace {
+ using features::FeatureList;
+ using jni_zero::AttachCurrentThread;
+ 
+-constexpr int kAndroidApiLevelU = 34;
++// Android 12 (API 31) supports reliable MediaCodec.flush() + AudioTrack.flush()
++// during seek, avoiding ~450ms codec/AudioTrack stop-release-recreate stalls.
++constexpr int kAndroidApiLevelFastSeek = 31;
+ 
+ #if !BUILDFLAG(IS_STARBOARD)
+-bool IsFeatureEnabledOrDefaultOnAndroidU(
++bool IsFeatureEnabledOrDefaultOnAndroidS(
+     const SbFeature& feature,
+     const ExperimentalFeatures& experimental_features,
+     const ExperimentalFeatureKey<bool>& experimental_feature_key) {
+-  return android_get_device_api_level() >= kAndroidApiLevelU ||
++  return android_get_device_api_level() >= kAndroidApiLevelFastSeek ||
+          FeatureList::IsEnabled(feature) ||
+          experimental_features.GetBool(experimental_feature_key);
+ }
+@@ -78,11 +80,11 @@ bool IsFeatureEnabledOrDefaultOnAndroidU(
+ bool ShouldEnableFlushDuringSeek(
+     const ExperimentalFeatures& experimental_features) {
+ #if !BUILDFLAG(IS_STARBOARD)
+-  return IsFeatureEnabledOrDefaultOnAndroidU(
++  return IsFeatureEnabledOrDefaultOnAndroidS(
+       features::kForceFlushDecoderDuringReset, experimental_features,
+       kMediaEnableFlushDuringSeek);
+ #else
+-  return android_get_device_api_level() >= kAndroidApiLevelU ||
++  return android_get_device_api_level() >= kAndroidApiLevelFastSeek ||
+          experimental_features.GetBool(kMediaEnableFlushDuringSeek);
+ #endif
+ }
+@@ -90,11 +92,11 @@ bool ShouldEnableFlushDuringSeek(
+ bool ShouldEnableResetAudioDecoder(
+     const ExperimentalFeatures& experimental_features) {
+ #if !BUILDFLAG(IS_STARBOARD)
+-  return IsFeatureEnabledOrDefaultOnAndroidU(features::kForceResetAudioDecoder,
++  return IsFeatureEnabledOrDefaultOnAndroidS(features::kForceResetAudioDecoder,
+                                              experimental_features,
+                                              kMediaEnableResetAudioDecoder);
+ #else
+-  return android_get_device_api_level() >= kAndroidApiLevelU ||
++  return android_get_device_api_level() >= kAndroidApiLevelFastSeek ||
+          experimental_features.GetBool(kMediaEnableResetAudioDecoder);
+ #endif
+ }
+@@ -285,10 +287,14 @@ class PlayerComponentsFactory : public PlayerComponents::Factory {
      if (creation_parameters.audio_codec() != kSbMediaAudioCodecNone &&
          creation_parameters.video_codec() != kSbMediaVideoCodecNone) {
  #if !BUILDFLAG(IS_STARBOARD)
@@ -3208,6 +3435,19 @@ index a6844811de8..679ae39cac7 100644
  #endif
        enable_tunnel_mode =
            force_tunnel_mode ||
+@@ -363,10 +369,12 @@ class PlayerComponentsFactory : public PlayerComponents::Factory {
+ 
+ #if !BUILDFLAG(IS_STARBOARD)
+     bool allow_flush_audio_track_during_seek =
++        android_get_device_api_level() >= kAndroidApiLevelFastSeek ||
+         FeatureList::IsEnabled(features::kForceFlushAudioTrackDuringReset) ||
+         experimental_features.GetBool(kMediaFlushAudioTrackDuringSeek);
+ #else
+     bool allow_flush_audio_track_during_seek =
++        android_get_device_api_level() >= kAndroidApiLevelFastSeek ||
+         experimental_features.GetBool(kMediaFlushAudioTrackDuringSeek);
+ #endif
+     SB_LOG_IF(INFO, allow_flush_audio_track_during_seek)
 diff --git a/starboard/android/shared/starboard_bridge.h b/starboard/android/shared/starboard_bridge.h
 index 153496da90a..48f13c45914 100644
 --- a/starboard/android/shared/starboard_bridge.h
@@ -3229,6 +3469,35 @@ index 153496da90a..48f13c45914 100644
  
    void SetStartupMilestone(jint milestone) const;
    void SetStartupDiagnosisInfo(const char* key, const char* value) const;
+diff --git a/starboard/android/shared/video_render_algorithm_android.cc b/starboard/android/shared/video_render_algorithm_android.cc
+index 9571ac9e34d..8f139b23572 100644
+--- a/starboard/android/shared/video_render_algorithm_android.cc
++++ b/starboard/android/shared/video_render_algorithm_android.cc
+@@ -14,6 +14,8 @@
+ 
+ #include "starboard/android/shared/video_render_algorithm_android.h"
+ 
++#include <android/api-level.h>
++
+ #include <algorithm>
+ #include <list>
+ 
+@@ -51,10 +53,12 @@ VideoRenderAlgorithmAndroid::VideoRenderAlgorithmAndroid(
+     : video_decoder_(video_decoder),
+       frame_tracker_(frame_tracker),
+ #if !BUILDFLAG(IS_STARBOARD)
+-      release_frames_after_audio_starts_(features::FeatureList::IsEnabled(
+-          features::kReleaseVideoFramesAfterAudioStarts)) {
++      release_frames_after_audio_starts_(
++          android_get_device_api_level() >= 31 ||
++          features::FeatureList::IsEnabled(
++              features::kReleaseVideoFramesAfterAudioStarts)) {
+ #else
+-      release_frames_after_audio_starts_(false) {
++      release_frames_after_audio_starts_(android_get_device_api_level() >= 31) {
+ #endif
+   SB_CHECK(video_decoder_);
+   video_decoder_->SetPlaybackRate(playback_rate_);
 diff --git a/third_party/blink/renderer/bindings/generated_in_modules.gni b/third_party/blink/renderer/bindings/generated_in_modules.gni
 index 9a52c06e56f..d4bade1b88a 100644
 --- a/third_party/blink/renderer/bindings/generated_in_modules.gni
@@ -3424,7 +3693,7 @@ index 00000000000..58e3fba6478
 +}
 diff --git a/third_party/blink/renderer/modules/cobalt/h5vcc_astryx_tube/h_5_vcc_astryx_tube.cc b/third_party/blink/renderer/modules/cobalt/h5vcc_astryx_tube/h_5_vcc_astryx_tube.cc
 new file mode 100644
-index 00000000000..2403eaf8b11
+index 00000000000..0d4d9cda04c
 --- /dev/null
 +++ b/third_party/blink/renderer/modules/cobalt/h5vcc_astryx_tube/h_5_vcc_astryx_tube.cc
 @@ -0,0 +1,191 @@
@@ -3514,7 +3783,7 @@ index 00000000000..2403eaf8b11
 +  auto* env = base::android::AttachCurrentThread();
 +  return String::FromUTF8(bridge->GetVersion(env));
 +#else
-+  return "1.0.4";
++  return "1.0.5";
 +#endif
 +}
 +
