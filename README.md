@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  Package ID: <code>com.astryxtv.tube</code> &nbsp;•&nbsp; Version: <code>1.0.1</code> &nbsp;•&nbsp; Target ABI: <code>armeabi-v7a</code>
+  Package ID: <code>com.astryxtv.tube</code> &nbsp;•&nbsp; Version: <code>1.0.2</code> &nbsp;•&nbsp; Target ABI: <code>armeabi-v7a</code>
 </p>
 
 ---
@@ -27,6 +27,8 @@ AstryxTube is a clean, rebranded, ground-up audited fork of [TizenTube Cobalt](h
   - **Show YouTube Shorts** toggle
 - **Hardware-Tuned for TCL Smart TV Pro (`mt5896`, ARM32, 2.4 GB RAM, Mali-G52, 4K@60Hz HDR10/DV):**
   - Raised Starboard cache directory budget (`24 MiB → 64 MiB`) and V8 compiled JS bytecode cache (`5 MiB → 12 MiB`) so YouTube TV's JS bundle stays compiled on disk across launches.
+  - **Hardware Sideband Tunneled Playback on Android 12+:** Unlocked `FEATURE_TunneledPlayback` (`API >= 31`, `PARAMETER_KEY_TUNNEL_PEEK`, `OnFirstTunnelFrameReadyListener`, `AV_SYNC_HEADER_V2`, and `FLAG_HW_AV_SYNC`) so MediaTek C2 hardware decoders (`c2.mtk.{av1,vp9,hevc,avc}.decoder`) output directly to the TV's `SIDEBAND` display plane — eliminating non-tunneled SurfaceFlinger frame drops on 4K60 HDR AV1 and 1080p25/30 streams.
+  - **Realtime VDEC Scheduling:** Set `MediaFormat.KEY_PRIORITY = 0` unconditionally and floored `KEY_OPERATING_RATE` at `>= 60.0` so MediaTek VDEC never underclocks on 24/25/30 fps videos.
   - Explicit **BT.709 limited-range SDR color metadata** for unspecified HD/UHD VP9 streams on `c2.mtk.vp9.decoder` (prevents washed-out BT.601 fallback while preserving HDR10/HLG/BT.2020).
   - Disabled `EnablePerfettoSystemTracing`, `debuggable`, and `profileable` on release builds.
   - Replaced redundant VP9 MediaSource/MediaCodec boot splash decoding with an instant static Midnight Nebula branded splash screen.
@@ -70,10 +72,10 @@ AstryxTube/
 ## Quick Start
 
 ### Install Prebuilt Release APK
-Download `AstryxTube-arm-v1.0.1.apk` from [GitHub Releases](https://github.com/BurbsKlopek/AstryxTube/releases/latest) and install over ADB:
+Download `AstryxTube-arm-v1.0.2.apk` from [GitHub Releases](https://github.com/BurbsKlopek/AstryxTube/releases/latest) and install over ADB:
 
 ```bash
-./scripts/deploy-tv.sh 192.168.1.200:5555 path/to/AstryxTube-arm-v1.0.1.apk
+./scripts/deploy-tv.sh 192.168.1.200:5555 path/to/AstryxTube-arm-v1.0.2.apk
 ```
 
 ### Build Userscript Only

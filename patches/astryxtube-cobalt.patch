@@ -1,5 +1,5 @@
 diff --git a/cobalt/android/BUILD.gn b/cobalt/android/BUILD.gn
-index a78eda338b1..da9916f266e 100644
+index a78eda338b1..18e4a872032 100644
 --- a/cobalt/android/BUILD.gn
 +++ b/cobalt/android/BUILD.gn
 @@ -5,6 +5,15 @@ import("//cobalt/build/configs/cobalt.gni")
@@ -45,8 +45,8 @@ index a78eda338b1..da9916f266e 100644
 -  keystore_path = "../../../../.android/debug.keystore"
 -  keystore_name = "androiddebugkey"
 -  keystore_password = "android"
-+  version_code = "101"
-+  version_name = "1.0.1"
++  version_code = "102"
++  version_name = "1.0.2"
 +  keystore_path = astryxtube_keystore_path
 +  keystore_name = astryxtube_keystore_name
 +  keystore_password = astryxtube_keystore_password
@@ -2075,6 +2075,39 @@ index f9668304643..834f5ed9133 100644
      }
    }
  }
+diff --git a/cobalt/android/apk/app/src/main/java/dev/cobalt/media/MediaCodecBridge.java b/cobalt/android/apk/app/src/main/java/dev/cobalt/media/MediaCodecBridge.java
+index d76dcb53336..576041b03fe 100644
+--- a/cobalt/android/apk/app/src/main/java/dev/cobalt/media/MediaCodecBridge.java
++++ b/cobalt/android/apk/app/src/main/java/dev/cobalt/media/MediaCodecBridge.java
+@@ -494,14 +494,13 @@ class MediaCodecBridge {
+       mediaFormat.setByteBuffer(MediaFormat.KEY_HDR_STATIC_INFO, colorInfo.hdrStaticInfo);
+     }
+ 
++    // Always request realtime hardware VDEC priority (tunneled and non-tunneled).
++    mediaFormat.setInteger(MediaFormat.KEY_PRIORITY, 0 /* realtime priority */);
++
+     if (tunnelModeAudioSessionId != TunnelModeAudioSessionId.NONE) {
+       mediaFormat.setFeatureEnabled(CodecCapabilities.FEATURE_TunneledPlayback, true);
+       mediaFormat.setInteger(MediaFormat.KEY_AUDIO_SESSION_ID, tunnelModeAudioSessionId);
+       Log.d(TAG, "Enabled tunnel mode playback on audio session " + tunnelModeAudioSessionId);
+-
+-      // TODO (b/495868363): KEY_PRIORITY might be also needed for non tunnel playback.
+-      // Set KEY_PRIORITY to realtime priority.
+-      mediaFormat.setInteger(MediaFormat.KEY_PRIORITY, 0 /* realtime priority */);
+     }
+ 
+     if (maxWidth > 0 && maxHeight > 0) {
+@@ -676,7 +675,9 @@ class MediaCodecBridge {
+       Log.e(TAG, "Failed to set operating rate with invalid fps " + mFps);
+       return;
+     }
+-    double operatingRate = mPlaybackRate * mFps;
++    // Floor operating rate at 60 fps so MediaTek C2 hardware decoders stay at realtime
++    // clocks on 24/25/30 fps streams instead of downclocking with high decode latency.
++    double operatingRate = Math.max(60.0, mPlaybackRate * mFps);
+     if (mOperatingRate == operatingRate) {
+       return;
+     }
 diff --git a/cobalt/browser/BUILD.gn b/cobalt/browser/BUILD.gn
 index d7d1c3b5b65..6ebf7f49a27 100644
 --- a/cobalt/browser/BUILD.gn
@@ -2351,7 +2384,7 @@ index 00000000000..6bc5c12b45b
 +}
 diff --git a/cobalt/browser/h5vcc_astryxtube/h5vcc_astryxtube_impl.cc b/cobalt/browser/h5vcc_astryxtube/h5vcc_astryxtube_impl.cc
 new file mode 100644
-index 00000000000..61396c4a90b
+index 00000000000..1fa0f7c73e5
 --- /dev/null
 +++ b/cobalt/browser/h5vcc_astryxtube/h5vcc_astryxtube_impl.cc
 @@ -0,0 +1,93 @@
@@ -2412,7 +2445,7 @@ index 00000000000..61396c4a90b
 +    return;
 +  }
 +#endif
-+  std::move(callback).Run("1.0.1");
++  std::move(callback).Run("1.0.2");
 +}
 +
 +void H5vccAstryxTubeImpl::GetArchitecture(GetArchitectureCallback callback) {
@@ -3102,6 +3135,79 @@ index 3c6b954ffef..dfd00df05a8 100644
  
    ScopedJavaLocalRef<jobject> j_create_media_codec_bridge_result(
        Java_CreateMediaCodecBridgeResult_Constructor(env));
+diff --git a/starboard/android/shared/media_is_video_supported.cc b/starboard/android/shared/media_is_video_supported.cc
+index dcae0e3c20a..d5054c35122 100644
+--- a/starboard/android/shared/media_is_video_supported.cc
++++ b/starboard/android/shared/media_is_video_supported.cc
+@@ -67,10 +67,12 @@ bool MediaIsVideoSupported(SbMediaVideoCodec video_codec,
+     return false;
+   }
+ 
+-  if (must_support_tunnel_mode && android_get_device_api_level() < 34) {
++  // Android 12 (API 31) supports PARAMETER_KEY_TUNNEL_PEEK,
++  // OnFirstTunnelFrameReadyListener, and v2 hardware A/V sync headers.
++  if (must_support_tunnel_mode && android_get_device_api_level() < 31) {
+     SB_LOG(WARNING)
+         << "Tunnel mode is rejected because Android version is less "
+-           "than 14.";
++           "than 12.";
+     return false;
+   }
+ 
+@@ -79,15 +81,24 @@ bool MediaIsVideoSupported(SbMediaVideoCodec video_codec,
+     return false;
+   }
+ 
+-  // We assume that if a device supports a format for clear playback, it will
+-  // also support it for encrypted playback. However, some devices require
+-  // tunneled playback to be encrypted, so we must align the tunnel mode
+-  // requirement with the secure playback requirement.
+-  const bool require_secure_playback = must_support_tunnel_mode;
++  auto* capabilities = MediaCapabilitiesCache::GetInstance();
++  if (must_support_tunnel_mode) {
++    // Support clear tunneled hardware decoders (e.g. MediaTek c2.mtk.*.decoder)
++    // as well as secure-only tunneled decoders.
++    return capabilities->HasVideoDecoderFor(
++               mime, /*require_secure_playback=*/false, must_support_hdr,
++               /*must_support_tunnel_mode=*/true,
++               Size(frame_width, frame_height), bitrate, fps) ||
++           capabilities->HasVideoDecoderFor(
++               mime, /*require_secure_playback=*/true, must_support_hdr,
++               /*must_support_tunnel_mode=*/true,
++               Size(frame_width, frame_height), bitrate, fps);
++  }
+ 
+-  return MediaCapabilitiesCache::GetInstance()->HasVideoDecoderFor(
+-      mime, require_secure_playback, must_support_hdr, must_support_tunnel_mode,
+-      Size(frame_width, frame_height), bitrate, fps);
++  return capabilities->HasVideoDecoderFor(
++      mime, /*require_secure_playback=*/false, must_support_hdr,
++      /*must_support_tunnel_mode=*/false, Size(frame_width, frame_height),
++      bitrate, fps);
+ }
+ 
+ }  // namespace starboard
+diff --git a/starboard/android/shared/player_components_factory.cc b/starboard/android/shared/player_components_factory.cc
+index a6844811de8..679ae39cac7 100644
+--- a/starboard/android/shared/player_components_factory.cc
++++ b/starboard/android/shared/player_components_factory.cc
+@@ -285,10 +285,14 @@ class PlayerComponentsFactory : public PlayerComponents::Factory {
+     if (creation_parameters.audio_codec() != kSbMediaAudioCodecNone &&
+         creation_parameters.video_codec() != kSbMediaVideoCodecNone) {
+ #if !BUILDFLAG(IS_STARBOARD)
++      // Enable hardware tunneled playback on Android 12+ (API 31+) when the
++      // device supports tunneled decoders (e.g., MediaTek c2.mtk.*.decoder on
++      // TCL Android TV), bypassing non-tunneled SurfaceFlinger frame-pacing drops.
+       const bool force_tunnel_mode =
+-          FeatureList::IsEnabled(features::kForceTunnelMode);
++          FeatureList::IsEnabled(features::kForceTunnelMode) ||
++          android_get_device_api_level() >= 31;
+ #else
+-      const bool force_tunnel_mode = false;
++      const bool force_tunnel_mode = android_get_device_api_level() >= 31;
+ #endif
+       enable_tunnel_mode =
+           force_tunnel_mode ||
 diff --git a/starboard/android/shared/starboard_bridge.h b/starboard/android/shared/starboard_bridge.h
 index 153496da90a..48f13c45914 100644
 --- a/starboard/android/shared/starboard_bridge.h
@@ -3318,7 +3424,7 @@ index 00000000000..58e3fba6478
 +}
 diff --git a/third_party/blink/renderer/modules/cobalt/h5vcc_astryx_tube/h_5_vcc_astryx_tube.cc b/third_party/blink/renderer/modules/cobalt/h5vcc_astryx_tube/h_5_vcc_astryx_tube.cc
 new file mode 100644
-index 00000000000..b2904cc24b9
+index 00000000000..402f67d174d
 --- /dev/null
 +++ b/third_party/blink/renderer/modules/cobalt/h5vcc_astryx_tube/h_5_vcc_astryx_tube.cc
 @@ -0,0 +1,191 @@
@@ -3408,7 +3514,7 @@ index 00000000000..b2904cc24b9
 +  auto* env = base::android::AttachCurrentThread();
 +  return String::FromUTF8(bridge->GetVersion(env));
 +#else
-+  return "1.0.1";
++  return "1.0.2";
 +#endif
 +}
 +
