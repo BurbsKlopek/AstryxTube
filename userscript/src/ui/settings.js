@@ -6,9 +6,9 @@ import resolveCommand from '../utils/router.js';
 
 function getAppVersion() {
   try {
-    return window.h5vcc?.astryxtube?.GetVersion?.() || '1.0.2';
+    return window.h5vcc?.astryxtube?.GetVersion?.() || '1.0.3';
   } catch (_) {
-    return '1.0.2';
+    return '1.0.3';
   }
 }
 
@@ -162,6 +162,7 @@ export default function showAstryxSettings(update = false, parameters = null) {
     },
     {
       name: 'Show YouTube Shorts',
+      subtitle: 'Hides Shorts shelves, grids & sidebar tab when off',
       icon: 'YOUTUBE_SHORTS_FILL_24',
       value: 'enableShorts',
     },

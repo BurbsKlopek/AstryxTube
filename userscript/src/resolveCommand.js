@@ -1,9 +1,29 @@
 // AstryxTube command interceptor & custom action dispatcher.
-import { configWrite, configRead, isKnownConfigKey } from './config.js';
+import { configChangeEmitter, configWrite, configRead, isKnownConfigKey } from './config.js';
 import showAstryxSettings, { optionShow } from './ui/settings.js';
 import { speedSettings } from './ui/speedUI.js';
 import { buttonItem, showToast } from './utils/ytUI.js';
-import { findRouterHost } from './utils/router.js';
+import resolveCommand, { findRouterHost } from './utils/router.js';
+
+let shortsReloadTimer = null;
+configChangeEmitter.addListener((key, value) => {
+  if (key !== 'enableShorts') return;
+  queueMicrotask(() => {
+    showToast(
+      'AstryxTube',
+      value ? 'YouTube Shorts enabled — reloading...' : 'YouTube Shorts hidden — reloading...'
+    );
+  });
+  if (shortsReloadTimer) clearTimeout(shortsReloadTimer);
+  shortsReloadTimer = setTimeout(() => {
+    shortsReloadTimer = null;
+    if (findRouterHost()) {
+      resolveCommand({ signalAction: { signal: 'RELOAD_PAGE' } });
+    } else {
+      window.location.reload();
+    }
+  }, 550);
+});
 
 function dispatchCustomAction(action, parameters) {
   switch (action) {

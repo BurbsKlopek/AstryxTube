@@ -3,6 +3,7 @@ import css from './ui.css';
 import showAstryxSettings from './settings.js';
 import { patchResolveCommand } from '../resolveCommand.js';
 import { rebindYttvJson } from '../features/adblock.js';
+import { findRouterHost } from '../utils/router.js';
 
 const DIGIT_KEYS = {
   48: 0, 49: 1, 50: 2, 51: 3, 52: 4,
@@ -28,7 +29,10 @@ function isTextInputFocused() {
   return Boolean(document.querySelector('ytlr-search-text-box .zylon-focus'));
 }
 
+let uiInitialized = false;
 function initUI() {
+  if (uiInitialized) return;
+  uiInitialized = true;
   injectCss();
   rebindYttvJson();
   patchResolveCommand();
@@ -58,11 +62,14 @@ function initUI() {
 
 let bootAttempts = 0;
 const bootInterval = setInterval(() => {
-  if (document.querySelector('video') && window._yttv) {
+  if (window._yttv) {
+    rebindYttvJson();
+  }
+  if (findRouterHost()) {
     clearInterval(bootInterval);
     initUI();
-  } else if (++bootAttempts >= 120) {
+  } else if (++bootAttempts >= 400) {
     clearInterval(bootInterval);
-    patchResolveCommand();
+    initUI();
   }
-}, 200);
+}, 50);
