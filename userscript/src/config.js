@@ -27,6 +27,10 @@ const defaultConfig = Object.freeze({
   videoSpeed: 1,
   speedSettingsIncrement: 0.25,
   enableShorts: true,
+  enableClock: false,
+  isClock12HourFormat: false,
+  clockShowSeconds: false,
+  clockHideWhenVideoPlaying: false,
   captionStyleSettings: null,
   captionRawKeyBackups: {},
 });

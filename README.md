@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  Package ID: <code>com.astryxtv.tube</code> &nbsp;•&nbsp; Version: <code>1.0.5</code> &nbsp;•&nbsp; Target ABI: <code>armeabi-v7a</code>
+  Package ID: <code>com.astryxtv.tube</code> &nbsp;•&nbsp; Version: <code>1.0.6</code> &nbsp;•&nbsp; Target ABI: <code>armeabi-v7a</code>
 </p>
 
 ---
@@ -19,11 +19,12 @@
 AstryxTube is a clean, rebranded, ground-up audited fork of [TizenTube Cobalt](https://github.com/reisxd/TizenTubeCobalt) and [TizenTube](https://github.com/reisxd/TizenTube) designed to fit natively alongside **Astryx Compose Launcher** on TCL 4K Android TV hardware:
 
 - **Zero-Latency Bundled Userscript:** The custom **37 KB** native ES2022 userscript is compiled directly into Blink (`ClassicScript::CreateUnspecifiedScript`), eliminating external `cdn.jsdelivr.net` network requests, cache-busting cold downloads, and startup `HEAD` probes (94.7% smaller than upstream's 693 KB remote script).
-- **Minimalist Settings Only:** No social/donation QR menus, Samsung Tizen legacy switches, screen dimming, clock overlays, sidebar rewriters, unsupported AFR toggles, or 32 unused translation bundles. Only:
+- **Minimalist Settings Only:** No social/donation QR menus, Samsung Tizen legacy switches, screen dimming, sidebar rewriters, unsupported AFR toggles, or 32 unused translation bundles. Only:
   - **AdBlock** (videos, home masthead, shelves, Shorts, inline playback)
   - **SponsorBlock** (categories, manual skip prompts, skip toasts, highlight jump)
   - **DeArrow** (clickbait title & optional thumbnail replacement with 200-entry LRU cache & throttled fetch queue)
   - **Video Player** (Preferred Quality, Hardware Codec selector — AV1 / VP9 / H.264, Playback Speed & step increment)
+  - **Clock** (Enable on-screen clock, 12-hour format, show seconds, hide while video is playing)
   - **Show YouTube Shorts** toggle
 - **Hardware-Tuned for TCL Smart TV Pro (`mt5896`, ARM32, 2.4 GB RAM, Mali-G52, 4K@60Hz HDR10/DV):**
   - Raised Starboard cache directory budget (`24 MiB → 64 MiB`) and V8 compiled JS bytecode cache (`5 MiB → 12 MiB`) so YouTube TV's JS bundle stays compiled on disk across launches.
@@ -72,10 +73,10 @@ AstryxTube/
 ## Quick Start
 
 ### Install Prebuilt Release APK
-Download `AstryxTube-arm-v1.0.5.apk` from [GitHub Releases](https://github.com/BurbsKlopek/AstryxTube/releases/latest) and install over ADB:
+Download `AstryxTube-arm-v1.0.6.apk` from [GitHub Releases](https://github.com/BurbsKlopek/AstryxTube/releases/latest) and install over ADB:
 
 ```bash
-./scripts/deploy-tv.sh 192.168.1.200:5555 path/to/AstryxTube-arm-v1.0.5.apk
+./scripts/deploy-tv.sh 192.168.1.200:5555 path/to/AstryxTube-arm-v1.0.6.apk
 ```
 
 ### Build Userscript Only

@@ -4,7 +4,7 @@ set -euo pipefail
 # Deploy AstryxTube APK to TCL Android TV over ADB
 TV_ADDR="${1:-192.168.1.200:5555}"
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-APK_PATH="${2:-${ROOT_DIR}/out/AstryxTube-arm-v1.0.5.apk}"
+APK_PATH="${2:-${ROOT_DIR}/out/AstryxTube-arm-v1.0.6.apk}"
 ADB="${ADB:-${HOME}/Library/Android/sdk/platform-tools/adb}"
 
 if [[ ! -x "${ADB}" ]]; then

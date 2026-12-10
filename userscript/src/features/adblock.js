@@ -439,7 +439,7 @@ function patchSettingsMenu(settingsObject) {
         parameters: [],
       },
     },
-    'AdBlock, SponsorBlock, DeArrow, Quality, Codec, Speed & Shorts',
+    'AdBlock, SponsorBlock, DeArrow, Quality, Codec, Speed, Clock & Shorts',
     'https://www.gstatic.com/ytlr/img/parent_code.png'
   );
   settingsObject.items.unshift(SettingsCategory('astryxtube_category', [openAction]));

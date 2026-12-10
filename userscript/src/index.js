@@ -8,4 +8,5 @@ import './features/disableWhosWatching.js';
 import './features/enablePreviews.js';
 import './ui/playerControls.js';
 import './ui/speedUI.js';
+import './ui/clock.js';
 import './ui/bootstrap.js';

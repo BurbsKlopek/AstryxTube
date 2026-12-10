@@ -1,6 +1,6 @@
 {
   "name": "astryxtube-userscript",
-  "version": "1.0.5",
+  "version": "1.0.6",
   "description": "Minimalist, high-performance AstryxTube userscript bundled for Cobalt on TCL Android TV",
   "private": true,
   "type": "module",

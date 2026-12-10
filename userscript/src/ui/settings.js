@@ -1,14 +1,14 @@
 // Minimalist AstryxTube Settings UI:
-// Keeps ONLY AdBlock, SponsorBlock, DeArrow, Video Player (Quality/Codec/Speed), & Shorts.
+// Keeps ONLY AdBlock, SponsorBlock, DeArrow, Video Player (Quality/Codec/Speed), Clock, & Shorts.
 import { configRead } from '../config.js';
 import { showModal, buttonItem, overlayPanelItemListRenderer } from '../utils/ytUI.js';
 import resolveCommand from '../utils/router.js';
 
 function getAppVersion() {
   try {
-    return window.h5vcc?.astryxtube?.GetVersion?.() || '1.0.5';
+    return window.h5vcc?.astryxtube?.GetVersion?.() || '1.0.6';
   } catch (_) {
-    return '1.0.5';
+    return '1.0.6';
   }
 }
 
@@ -158,6 +158,22 @@ export default function showAstryxSettings(update = false, parameters = null) {
             value: inc,
           })),
         },
+      ],
+    },
+    {
+      name: 'Clock',
+      icon: 'TIMER',
+      value: null,
+      menuId: 'at-clock-settings',
+      menuHeader: {
+        title: 'Clock',
+        subtitle: 'Display an on-screen clock overlay',
+      },
+      options: [
+        { name: 'Enable Clock', icon: 'TIMER', value: 'enableClock' },
+        { name: 'Use 12-Hour Format', icon: 'TIMER', value: 'isClock12HourFormat' },
+        { name: 'Show Seconds', icon: 'TIMER', value: 'clockShowSeconds' },
+        { name: 'Hide While Video is Playing', icon: 'EYE_OFF', value: 'clockHideWhenVideoPlaying' },
       ],
     },
     {
