@@ -5,7 +5,8 @@ import { ButtonRenderer, SettingActionRenderer, SettingsCategory, timelyAction }
 const DEARROW_API = 'https://sponsor.ajay.app/api/branding?videoID=';
 const DEARROW_THUMB_API = 'https://dearrow-thumb.ajay.app/api/v1/getThumbnail';
 const DEARROW_CACHE_MAX = 200;
-const DEARROW_MAX_CONCURRENT = 6;
+const DEARROW_MAX_CONCURRENT = 2;
+const DEARROW_DEFER_MS = 1500;
 
 const SEGMENT_LABELS = {
   sponsor: 'Sponsor',
@@ -23,6 +24,31 @@ const deArrowCache = new Map();
 const deArrowInFlight = new Map();
 const deArrowQueue = [];
 let deArrowActive = 0;
+let deArrowDeferTimer = null;
+
+function isVideoLoadingOrSeeking() {
+  const v = document.querySelector('video');
+  return Boolean(v && !v.paused && !v.ended && (v.seeking || v.readyState < 3));
+}
+
+function drainDeArrowQueue() {
+  if (deArrowQueue.length === 0 || deArrowActive >= DEARROW_MAX_CONCURRENT) {
+    return;
+  }
+  if (isVideoLoadingOrSeeking()) {
+    if (!deArrowDeferTimer) {
+      deArrowDeferTimer = setTimeout(() => {
+        deArrowDeferTimer = null;
+        drainDeArrowQueue();
+      }, DEARROW_DEFER_MS);
+    }
+    return;
+  }
+  while (deArrowActive < DEARROW_MAX_CONCURRENT && deArrowQueue.length > 0) {
+    const next = deArrowQueue.shift();
+    if (next) next();
+  }
+}
 
 function cacheDeArrow(videoId, entry) {
   if (deArrowCache.size >= DEARROW_CACHE_MAX) {
@@ -88,16 +114,12 @@ function fetchDeArrow(videoId) {
           clearTimeout(timeoutId);
           deArrowInFlight.delete(videoId);
           deArrowActive--;
-          const next = deArrowQueue.shift();
-          if (next) next();
+          drainDeArrowQueue();
         });
     };
 
-    if (deArrowActive < DEARROW_MAX_CONCURRENT) {
-      run();
-    } else {
-      deArrowQueue.push(run);
-    }
+    deArrowQueue.push(run);
+    drainDeArrowQueue();
   });
 
   deArrowInFlight.set(videoId, promise);

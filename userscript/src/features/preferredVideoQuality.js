@@ -34,12 +34,14 @@ function determineQuality(preference) {
   return parsed[0].quality;
 }
 
-function applyQuality() {
+function applyQuality(resetOnAuto = false) {
   if (!player) return;
   const pref = configRead('preferredVideoQuality');
   try {
     if (!pref || pref === 'auto') {
-      player.setPlaybackQualityRange?.('tiny', 'highres');
+      if (resetOnAuto) {
+        player.setPlaybackQualityRange?.('tiny', 'highres');
+      }
       return;
     }
     const q = determineQuality(pref);
@@ -59,11 +61,21 @@ function handleStateChange() {
     appliedForVideo = false;
   }
 
+  if (!videoId || appliedForVideo) return;
+
   const stats = player.getVideoStats?.();
   const isShorts = stats && Object.values(stats).includes('shortspage');
+  if (isShorts) return;
 
-  if (state?.isPlaying && !appliedForVideo && !isShorts) {
-    applyQuality();
+  const pref = configRead('preferredVideoQuality');
+  if (!pref || pref === 'auto') {
+    appliedForVideo = true;
+    return;
+  }
+
+  const available = player.getAvailableQualityData?.();
+  if ((Array.isArray(available) && available.length > 0) || state?.isPlaying) {
+    applyQuality(false);
     appliedForVideo = true;
   }
 }
@@ -76,6 +88,6 @@ onPlayer((el) => {
 
 configChangeEmitter.addListener((key) => {
   if (key === 'preferredVideoQuality') {
-    applyQuality();
+    applyQuality(true);
   }
 });

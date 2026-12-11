@@ -1,5 +1,5 @@
 diff --git a/cobalt/android/BUILD.gn b/cobalt/android/BUILD.gn
-index a78eda338b1..fe163c89da7 100644
+index a78eda338b1..93aea411632 100644
 --- a/cobalt/android/BUILD.gn
 +++ b/cobalt/android/BUILD.gn
 @@ -5,6 +5,15 @@ import("//cobalt/build/configs/cobalt.gni")
@@ -45,8 +45,8 @@ index a78eda338b1..fe163c89da7 100644
 -  keystore_path = "../../../../.android/debug.keystore"
 -  keystore_name = "androiddebugkey"
 -  keystore_password = "android"
-+  version_code = "107"
-+  version_name = "1.0.7"
++  version_code = "108"
++  version_name = "1.0.8"
 +  keystore_path = astryxtube_keystore_path
 +  keystore_name = astryxtube_keystore_name
 +  keystore_password = astryxtube_keystore_password
@@ -2466,7 +2466,7 @@ index 00000000000..6bc5c12b45b
 +}
 diff --git a/cobalt/browser/h5vcc_astryxtube/h5vcc_astryxtube_impl.cc b/cobalt/browser/h5vcc_astryxtube/h5vcc_astryxtube_impl.cc
 new file mode 100644
-index 00000000000..45322314b03
+index 00000000000..664dbda1695
 --- /dev/null
 +++ b/cobalt/browser/h5vcc_astryxtube/h5vcc_astryxtube_impl.cc
 @@ -0,0 +1,93 @@
@@ -2527,7 +2527,7 @@ index 00000000000..45322314b03
 +    return;
 +  }
 +#endif
-+  std::move(callback).Run("1.0.7");
++  std::move(callback).Run("1.0.8");
 +}
 +
 +void H5vccAstryxTubeImpl::GetArchitecture(GetArchitectureCallback callback) {
@@ -3297,25 +3297,20 @@ index 99b78a71585..66413c31896 100644
    }
  
 diff --git a/starboard/android/shared/media_is_video_supported.cc b/starboard/android/shared/media_is_video_supported.cc
-index dcae0e3c20a..d5054c35122 100644
+index dcae0e3c20a..dc5617e6984 100644
 --- a/starboard/android/shared/media_is_video_supported.cc
 +++ b/starboard/android/shared/media_is_video_supported.cc
-@@ -67,10 +67,12 @@ bool MediaIsVideoSupported(SbMediaVideoCodec video_codec,
+@@ -67,6 +67,9 @@ bool MediaIsVideoSupported(SbMediaVideoCodec video_codec,
      return false;
    }
  
--  if (must_support_tunnel_mode && android_get_device_api_level() < 34) {
-+  // Android 12 (API 31) supports PARAMETER_KEY_TUNNEL_PEEK,
-+  // OnFirstTunnelFrameReadyListener, and v2 hardware A/V sync headers.
-+  if (must_support_tunnel_mode && android_get_device_api_level() < 31) {
++  // Tunnel mode requires MediaCodec.BUFFER_FLAG_DECODE_ONLY (added in Android 14
++  // / API 34) to discard pre-seek GOP frames during preroll without freezing
++  // AudioTrack / currentTime at 1x real time on every seek or resume.
+   if (must_support_tunnel_mode && android_get_device_api_level() < 34) {
      SB_LOG(WARNING)
          << "Tunnel mode is rejected because Android version is less "
--           "than 14.";
-+           "than 12.";
-     return false;
-   }
- 
-@@ -79,15 +81,24 @@ bool MediaIsVideoSupported(SbMediaVideoCodec video_codec,
+@@ -79,15 +82,24 @@ bool MediaIsVideoSupported(SbMediaVideoCodec video_codec,
      return false;
    }
  
@@ -3349,23 +3344,33 @@ index dcae0e3c20a..d5054c35122 100644
  
  }  // namespace starboard
 diff --git a/starboard/android/shared/player_components_factory.cc b/starboard/android/shared/player_components_factory.cc
-index a6844811de8..679ae39cac7 100644
+index a6844811de8..97c5454645b 100644
 --- a/starboard/android/shared/player_components_factory.cc
 +++ b/starboard/android/shared/player_components_factory.cc
-@@ -285,10 +285,14 @@ class PlayerComponentsFactory : public PlayerComponents::Factory {
+@@ -284,11 +284,24 @@ class PlayerComponentsFactory : public PlayerComponents::Factory {
+     bool enable_tunnel_mode = false;
      if (creation_parameters.audio_codec() != kSbMediaAudioCodecNone &&
          creation_parameters.video_codec() != kSbMediaVideoCodecNone) {
++      const auto& frame_size =
++          creation_parameters.video_stream_info().frame_size;
++      // On Android 12/13 (API 31-33), MediaCodec.BUFFER_FLAG_DECODE_ONLY is
++      // unavailable, so tunneled playback freezes AudioTrack/currentTime across
++      // pre-seek GOP frames (3-5s YouTube loading spinner). Keep <= 1440p
++      // streams in fast non-tunneled punch-out (~0.4s instant scrubbing, 0
++      // drops with KEY_PRIORITY=0 + KEY_OPERATING_RATE>=60), and enable
++      // sideband tunnel mode only for 4K UHD (>= 3840x2160) where MediaTek
++      // C2BwManager throttles non-tunneled BufferQueue DRAM bandwidth at 4K60.
++      const bool force_uhd_tunnel_mode =
++          android_get_device_api_level() >= 31 &&
++          (frame_size.width >= 3840 || frame_size.height >= 2160);
  #if !BUILDFLAG(IS_STARBOARD)
-+      // Enable hardware tunneled playback on Android 12+ (API 31+) when the
-+      // device supports tunneled decoders (e.g., MediaTek c2.mtk.*.decoder on
-+      // TCL Android TV), bypassing non-tunneled SurfaceFlinger frame-pacing drops.
        const bool force_tunnel_mode =
 -          FeatureList::IsEnabled(features::kForceTunnelMode);
 +          FeatureList::IsEnabled(features::kForceTunnelMode) ||
-+          android_get_device_api_level() >= 31;
++          force_uhd_tunnel_mode;
  #else
 -      const bool force_tunnel_mode = false;
-+      const bool force_tunnel_mode = android_get_device_api_level() >= 31;
++      const bool force_tunnel_mode = force_uhd_tunnel_mode;
  #endif
        enable_tunnel_mode =
            force_tunnel_mode ||
@@ -3639,7 +3644,7 @@ index 00000000000..58e3fba6478
 +}
 diff --git a/third_party/blink/renderer/modules/cobalt/h5vcc_astryx_tube/h_5_vcc_astryx_tube.cc b/third_party/blink/renderer/modules/cobalt/h5vcc_astryx_tube/h_5_vcc_astryx_tube.cc
 new file mode 100644
-index 00000000000..43e54de9704
+index 00000000000..4ce8f026321
 --- /dev/null
 +++ b/third_party/blink/renderer/modules/cobalt/h5vcc_astryx_tube/h_5_vcc_astryx_tube.cc
 @@ -0,0 +1,191 @@
@@ -3729,7 +3734,7 @@ index 00000000000..43e54de9704
 +  auto* env = base::android::AttachCurrentThread();
 +  return String::FromUTF8(bridge->GetVersion(env));
 +#else
-+  return "1.0.7";
++  return "1.0.8";
 +#endif
 +}
 +
