@@ -6,9 +6,9 @@ import resolveCommand from '../utils/router.js';
 
 function getAppVersion() {
   try {
-    return window.h5vcc?.astryxtube?.GetVersion?.() || '1.0.6';
+    return window.h5vcc?.astryxtube?.GetVersion?.() || '1.0.7';
   } catch (_) {
-    return '1.0.6';
+    return '1.0.7';
   }
 }
 

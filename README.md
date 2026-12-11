@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  Package ID: <code>com.astryxtv.tube</code> &nbsp;•&nbsp; Version: <code>1.0.6</code> &nbsp;•&nbsp; Target ABI: <code>armeabi-v7a</code>
+  Package ID: <code>com.astryxtv.tube</code> &nbsp;•&nbsp; Version: <code>1.0.7</code> &nbsp;•&nbsp; Target ABI: <code>armeabi-v7a</code>
 </p>
 
 ---
@@ -18,7 +18,7 @@
 
 AstryxTube is a clean, rebranded, ground-up audited fork of [TizenTube Cobalt](https://github.com/reisxd/TizenTubeCobalt) and [TizenTube](https://github.com/reisxd/TizenTube) designed to fit natively alongside **Astryx Compose Launcher** on TCL 4K Android TV hardware:
 
-- **Zero-Latency Bundled Userscript:** The custom **37 KB** native ES2022 userscript is compiled directly into Blink (`ClassicScript::CreateUnspecifiedScript`), eliminating external `cdn.jsdelivr.net` network requests, cache-busting cold downloads, and startup `HEAD` probes (94.7% smaller than upstream's 693 KB remote script).
+- **Zero-Latency Bundled Userscript:** The custom **46 KB** native ES2022 userscript is compiled directly into Blink (`ClassicScript::CreateUnspecifiedScript`), eliminating external `cdn.jsdelivr.net` network requests, cache-busting cold downloads, and startup `HEAD` probes (93% smaller than upstream's 693 KB remote script).
 - **Minimalist Settings Only:** No social/donation QR menus, Samsung Tizen legacy switches, screen dimming, sidebar rewriters, unsupported AFR toggles, or 32 unused translation bundles. Only:
   - **AdBlock** (videos, home masthead, shelves, Shorts, inline playback)
   - **SponsorBlock** (categories, manual skip prompts, skip toasts, highlight jump)
@@ -28,7 +28,7 @@ AstryxTube is a clean, rebranded, ground-up audited fork of [TizenTube Cobalt](h
   - **Show YouTube Shorts** toggle
 - **Hardware-Tuned for TCL Smart TV Pro (`mt5896`, ARM32, 2.4 GB RAM, Mali-G52, 4K@60Hz HDR10/DV):**
   - Raised Starboard cache directory budget (`24 MiB → 64 MiB`) and V8 compiled JS bytecode cache (`5 MiB → 12 MiB`) so YouTube TV's JS bundle stays compiled on disk across launches.
-  - **Route-Aware Hardware Sideband Tunnel Mode & Fast Seek (`API >= 31`):** Uses `FEATURE_TunneledPlayback` (`SIDEBAND`) on TV speakers/HDMI/SPDIF while automatically falling back to low-latency PCM on Bluetooth A2DP/BLE (eliminating MediaTek `TpcAudioPipeline` 2.6–4.4s HW-sync stalls), enables in-place `MediaCodec.flush()` + `AudioTrack.flush()` during seeks (7 ms vs ~450 ms teardown/recreate), caps remote audio preroll at 2 s (down from 10 s), enables AV1 eager codec startup & decoder backpressure, and locks post-seek video frames to audio start.
+  - **Route-Aware Hardware Sideband Tunnel Mode (`API >= 31`):** Uses `FEATURE_TunneledPlayback` (`SIDEBAND`) on TV speakers/HDMI/SPDIF while automatically falling back to low-latency PCM on Bluetooth A2DP/BLE (eliminating MediaTek `TpcAudioPipeline` 2.6–4.4s HW-sync stalls), preserves safe codec/AudioTrack teardown on seek for Android 12 MediaTek stability (avoiding the `V_flushPause` HAL deadlock), fixes Cobalt's `API < 34` tunnel-mode preroll deadlock when seeking >2.1 s past a keyframe (with atomic `seek_to_time_` for 32-bit ARM), caps remote audio preroll at 2 s (down from 10 s), and enables eager AV1 codec startup with 4-frame non-tunneled preroll.
   - **Realtime VDEC Scheduling:** Set `MediaFormat.KEY_PRIORITY = 0` unconditionally and floored `KEY_OPERATING_RATE` at `>= 60.0` so MediaTek VDEC never underclocks on 24/25/30 fps videos.
   - Explicit **BT.709 limited-range SDR color metadata** for unspecified HD/UHD VP9 streams on `c2.mtk.vp9.decoder` (prevents washed-out BT.601 fallback while preserving HDR10/HLG/BT.2020).
   - Disabled `EnablePerfettoSystemTracing`, `debuggable`, and `profileable` on release builds.
@@ -57,7 +57,7 @@ AstryxTube is a clean, rebranded, ground-up audited fork of [TizenTube Cobalt](h
 
 ```text
 AstryxTube/
-├── assets/                   # High-res Midnight Nebula icon & 16:9 banner
+├── assets/                   # High-res Cyber Cyan icon & 16:9 banner
 ├── cobalt-overlay/           # Android TV mipmap icons, Leanback banners, splash & generated userscript header
 ├── patches/
 │   └── astryxtube-cobalt.patch  # Clean patchset against upstream reisxd/TizenTubeCobalt main
@@ -73,10 +73,10 @@ AstryxTube/
 ## Quick Start
 
 ### Install Prebuilt Release APK
-Download `AstryxTube-arm-v1.0.6.apk` from [GitHub Releases](https://github.com/BurbsKlopek/AstryxTube/releases/latest) and install over ADB:
+Download `AstryxTube-arm-v1.0.7.apk` from [GitHub Releases](https://github.com/BurbsKlopek/AstryxTube/releases/latest) and install over ADB:
 
 ```bash
-./scripts/deploy-tv.sh 192.168.1.200:5555 path/to/AstryxTube-arm-v1.0.6.apk
+./scripts/deploy-tv.sh 192.168.1.200:5555 path/to/AstryxTube-arm-v1.0.7.apk
 ```
 
 ### Build Userscript Only
