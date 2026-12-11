@@ -1,5 +1,5 @@
 diff --git a/cobalt/android/BUILD.gn b/cobalt/android/BUILD.gn
-index a78eda338b1..93aea411632 100644
+index a78eda338b1..ee15924dac8 100644
 --- a/cobalt/android/BUILD.gn
 +++ b/cobalt/android/BUILD.gn
 @@ -5,6 +5,15 @@ import("//cobalt/build/configs/cobalt.gni")
@@ -45,8 +45,8 @@ index a78eda338b1..93aea411632 100644
 -  keystore_path = "../../../../.android/debug.keystore"
 -  keystore_name = "androiddebugkey"
 -  keystore_password = "android"
-+  version_code = "108"
-+  version_name = "1.0.8"
++  version_code = "109"
++  version_name = "1.0.9"
 +  keystore_path = astryxtube_keystore_path
 +  keystore_name = astryxtube_keystore_name
 +  keystore_password = astryxtube_keystore_password
@@ -652,10 +652,29 @@ index 3214b7b6f28..a52996e8135 100644
    public static class Size {
      private final int mWidth;
 diff --git a/cobalt/android/apk/app/src/main/java/dev/cobalt/coat/CobaltActivity.java b/cobalt/android/apk/app/src/main/java/dev/cobalt/coat/CobaltActivity.java
-index 381ed1b693b..cb5e67aec13 100644
+index 381ed1b693b..9ae9e27f8d2 100644
 --- a/cobalt/android/apk/app/src/main/java/dev/cobalt/coat/CobaltActivity.java
 +++ b/cobalt/android/apk/app/src/main/java/dev/cobalt/coat/CobaltActivity.java
-@@ -378,16 +378,30 @@ public abstract class CobaltActivity extends BaseCobaltActivity {
+@@ -139,12 +139,17 @@ public abstract class CobaltActivity extends BaseCobaltActivity {
+   // to Escape), this flag is used by OnBackInvokedCallback to detect physical key presses and
+   // bypass simulated key dispatching.
+   private boolean mPhysicalBackKeyPressed = false;
++  private static volatile CobaltActivity sActiveActivity = null;
++  private static volatile boolean sHighRefreshRateEnabled = true;
+   private final DisplayUtil.Listener mDisplayListener =
+       new DisplayUtil.Listener() {
+         @Override
+         public void onDisplayChanged(int displayId) {
+           if (displayId == Display.DEFAULT_DISPLAY) {
+-            checkDisplayState();
++            if (isNvidiaShield()) {
++              checkDisplayState();
++            }
++            applyPreferredDisplayRefreshRate(sHighRefreshRateEnabled);
+           }
+         }
+       };
+@@ -378,16 +383,30 @@ public abstract class CobaltActivity extends BaseCobaltActivity {
      finish();
    }
  
@@ -690,7 +709,7 @@ index 381ed1b693b..cb5e67aec13 100644
    }
  
    @Override
-@@ -395,23 +409,31 @@ public abstract class CobaltActivity extends BaseCobaltActivity {
+@@ -395,23 +414,31 @@ public abstract class CobaltActivity extends BaseCobaltActivity {
      if (keyCode == KeyEvent.KEYCODE_BACK) {
        mPhysicalBackKeyPressed = true;
      }
@@ -728,7 +747,15 @@ index 381ed1b693b..cb5e67aec13 100644
    }
  
    // Initially copied from ContentShellActiviy.java
-@@ -517,6 +539,15 @@ public abstract class CobaltActivity extends BaseCobaltActivity {
+@@ -492,6 +519,7 @@ public abstract class CobaltActivity extends BaseCobaltActivity {
+   @Override
+   protected void onCreate(Bundle savedInstanceState) {
+     super.onCreate(savedInstanceState);
++    sActiveActivity = this;
+ 
+     startDIALServers();
+     
+@@ -517,9 +545,19 @@ public abstract class CobaltActivity extends BaseCobaltActivity {
      }
      StartupGuard.getInstance().setStartupMilestone(StartupGuard.ACTIVITY_ON_START);
  
@@ -744,7 +771,33 @@ index 381ed1b693b..cb5e67aec13 100644
      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
        mBackInvokedCallback = OnBackInvokedHelper.register(this);
      }
-@@ -564,13 +595,21 @@ public abstract class CobaltActivity extends BaseCobaltActivity {
++    applyPreferredDisplayRefreshRate(sHighRefreshRateEnabled);
+   }
+ 
+   /**
+@@ -550,11 +588,16 @@ public abstract class CobaltActivity extends BaseCobaltActivity {
+       Log.d(
+           TAG,
+           "Add JavaScriptAndroidObject:" + javascriptAndroidObject.getJavaScriptInterfaceName());
+-      javascriptInjector.addPossiblyUnsafeInterface(
+-          javascriptAndroidObject,
+-          javascriptAndroidObject.getJavaScriptInterfaceName(),
+-          CobaltJavaScriptInterface.class,
+-          /* originAllowlist= */ new ArrayList<String>());
++      List<String> badOrigins =
++          javascriptInjector.addPossiblyUnsafeInterface(
++              javascriptAndroidObject,
++              javascriptAndroidObject.getJavaScriptInterfaceName(),
++              CobaltJavaScriptInterface.class,
++              /* originAllowlist= */ Arrays.asList(
++                  "https://*.youtube.com", "https://youtube.com"));
++      if (badOrigins != null && !badOrigins.isEmpty()) {
++        Log.e(TAG, "Invalid JavaBridge originAllowlist: " + badOrigins);
++      }
+     }
+   }
+ 
+@@ -564,13 +607,21 @@ public abstract class CobaltActivity extends BaseCobaltActivity {
     * BootCompleteReceiver didn't trigger or if the app is started before boot completed.
     */
    private void startDIALServers() {
@@ -773,7 +826,43 @@ index 381ed1b693b..cb5e67aec13 100644
    }
  
    /**
-@@ -727,6 +766,9 @@ public abstract class CobaltActivity extends BaseCobaltActivity {
+@@ -602,14 +653,15 @@ public abstract class CobaltActivity extends BaseCobaltActivity {
+       createNewSurfaceView();
+     }
+ 
++    sActiveActivity = this;
+     DisplayUtil.cacheDefaultDisplay(this);
+     DisplayUtil.addDisplayListener(this);
+     AudioOutputManager.addAudioDeviceListener(this);
+ 
+     if (isNvidiaShield()) {
+       mWasDisplayOn = isDisplayOn();
+-      registerDisplayListener();
+     }
++    registerDisplayListener();
+ 
+     super.onStart();
+ 
+@@ -653,9 +705,7 @@ public abstract class CobaltActivity extends BaseCobaltActivity {
+   @Override
+   protected void onStop() {
+     long stopTimestamp = System.nanoTime() / 1000L;
+-    if (isNvidiaShield()) {
+-      unregisterDisplayListener();
+-    }
++    unregisterDisplayListener();
+     super.onStop();
+ 
+     if (useStarboardLifeCycle()) {
+@@ -710,6 +760,7 @@ public abstract class CobaltActivity extends BaseCobaltActivity {
+   @Override
+   protected void onResume() {
+     super.onResume();
++    applyPreferredDisplayRefreshRate(sHighRefreshRateEnabled);
+     StartupGuard.getInstance().setStartupMilestone(StartupGuard.ACTIVITY_ON_STOP);
+     checkAndRetryOnNetworkOnline();
+     View rootView = getWindow().getDecorView().getRootView();
+@@ -727,13 +778,17 @@ public abstract class CobaltActivity extends BaseCobaltActivity {
  
    @Override
    protected void onDestroy() {
@@ -781,9 +870,23 @@ index 381ed1b693b..cb5e67aec13 100644
 +    DIALServer.getInstance().stop();
 +    DiscoveryServer.getInstance().stop();
      unregisterNetworkRecoveryObserver();
-     if (isNvidiaShield()) {
-       unregisterDisplayListener();
-@@ -901,7 +943,14 @@ public abstract class CobaltActivity extends BaseCobaltActivity {
+-    if (isNvidiaShield()) {
+-      unregisterDisplayListener();
+-      if (mFreezeRunnable != null) {
+-        mHandler.removeCallbacks(mFreezeRunnable);
+-        mFreezeRunnable = null;
+-      }
++    unregisterDisplayListener();
++    if (isNvidiaShield() && mFreezeRunnable != null) {
++      mHandler.removeCallbacks(mFreezeRunnable);
++      mFreezeRunnable = null;
++    }
++    if (sActiveActivity == this) {
++      sActiveActivity = null;
+     }
+     if (mShellManager != null) {
+       mShellManager.destroy();
+@@ -901,7 +956,14 @@ public abstract class CobaltActivity extends BaseCobaltActivity {
    @Override
    public void onRequestPermissionsResult(
        int requestCode, String[] permissions, int[] grantResults) {
@@ -799,7 +902,7 @@ index 381ed1b693b..cb5e67aec13 100644
    }
  
    public void resetVideoSurface() {
-@@ -929,7 +978,13 @@ public abstract class CobaltActivity extends BaseCobaltActivity {
+@@ -929,7 +991,13 @@ public abstract class CobaltActivity extends BaseCobaltActivity {
          new Runnable() {
            @Override
            public void run() {
@@ -813,7 +916,7 @@ index 381ed1b693b..cb5e67aec13 100644
              // Since mVideoSurfaceView is added directly to the Activity's content view, which is a
              // FrameLayout, we expect its layout params to become FrameLayout.LayoutParams.
              if (layoutParams instanceof FrameLayout.LayoutParams frameLayoutParams) {
-@@ -953,10 +1008,13 @@ public abstract class CobaltActivity extends BaseCobaltActivity {
+@@ -953,10 +1021,13 @@ public abstract class CobaltActivity extends BaseCobaltActivity {
    }
  
    private void createNewSurfaceView() {
@@ -828,7 +931,91 @@ index 381ed1b693b..cb5e67aec13 100644
      if (parent instanceof FrameLayout frameLayout) {
        int index = frameLayout.indexOfChild(mVideoSurfaceView);
        frameLayout.removeView(mVideoSurfaceView);
-@@ -1111,9 +1169,15 @@ public abstract class CobaltActivity extends BaseCobaltActivity {
+@@ -1101,6 +1172,83 @@ public abstract class CobaltActivity extends BaseCobaltActivity {
+     }
+   }
+ 
++  public static void setHighRefreshRateEnabled(boolean enabled) {
++    sHighRefreshRateEnabled = enabled;
++    CobaltActivity activity = sActiveActivity;
++    if (activity != null) {
++      activity.applyPreferredDisplayRefreshRate(enabled);
++    }
++  }
++
++  public void applyPreferredDisplayRefreshRate(final boolean enableHighRefreshRate) {
++    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {
++      return;
++    }
++    runOnUiThread(
++        () -> {
++          if (isFinishing() || isDestroyed() || getWindow() == null) {
++            return;
++          }
++          WindowManager.LayoutParams params = getWindow().getAttributes();
++          if (!enableHighRefreshRate) {
++            if (params.preferredDisplayModeId != 0 || params.preferredRefreshRate != 0.0f) {
++              params.preferredDisplayModeId = 0;
++              params.preferredRefreshRate = 0.0f;
++              getWindow().setAttributes(params);
++              Log.i(TAG, "Reset display refresh rate preference to default");
++            }
++            return;
++          }
++          Display display = DisplayUtil.getDefaultDisplay();
++          if (display == null) {
++            DisplayUtil.cacheDefaultDisplay(this);
++            display = DisplayUtil.getDefaultDisplay();
++          }
++          if (display == null) {
++            return;
++          }
++          Display.Mode currentMode = display.getMode();
++          Display.Mode[] supportedModes = display.getSupportedModes();
++          if (currentMode == null || supportedModes == null || supportedModes.length == 0) {
++            return;
++          }
++          Display.Mode bestMode = currentMode;
++          for (Display.Mode mode : supportedModes) {
++            if (mode.getPhysicalWidth() == currentMode.getPhysicalWidth()
++                && mode.getPhysicalHeight() == currentMode.getPhysicalHeight()
++                && mode.getRefreshRate() <= 122.0f
++                && mode.getRefreshRate() > bestMode.getRefreshRate() + 0.5f) {
++              bestMode = mode;
++            }
++          }
++          int targetModeId = bestMode.getModeId();
++          float targetRate = bestMode.getRefreshRate();
++          if (targetModeId == currentMode.getModeId() && targetRate <= 62.0f) {
++            if (params.preferredDisplayModeId != 0 || params.preferredRefreshRate != 0.0f) {
++              params.preferredDisplayModeId = 0;
++              params.preferredRefreshRate = 0.0f;
++              getWindow().setAttributes(params);
++            }
++            return;
++          }
++          if (params.preferredDisplayModeId != targetModeId
++              || Math.abs(params.preferredRefreshRate - targetRate) > 0.1f) {
++            params.preferredDisplayModeId = targetModeId;
++            params.preferredRefreshRate = targetRate;
++            getWindow().setAttributes(params);
++            Log.i(
++                TAG,
++                String.format(
++                    Locale.US,
++                    "Applied preferred display mode id=%d (%dx%d @ %.2fHz)",
++                    targetModeId,
++                    bestMode.getPhysicalWidth(),
++                    bestMode.getPhysicalHeight(),
++                    targetRate));
++          }
++        });
++  }
++
+   public void setFrameRate(float frameRate, int strategy) {
+     if (Build.VERSION.SDK_INT < 30) {
+       return;
+@@ -1111,9 +1259,15 @@ public abstract class CobaltActivity extends BaseCobaltActivity {
            @Override
            public void run() {
              Surface videoSurface = VideoSurfaceView.getCurrentSurface();
@@ -947,6 +1134,36 @@ index f4389074540..ab7c9b93e8b 100644
        dispatchKeyDownEvent(KeyEvent.KEYCODE_VOLUME_MUTE);
      }
    }
+diff --git a/cobalt/android/apk/app/src/main/java/dev/cobalt/coat/javabridge/HTMLMediaElementExtension.java b/cobalt/android/apk/app/src/main/java/dev/cobalt/coat/javabridge/HTMLMediaElementExtension.java
+index 8297c4e4c0f..ab37b10f89a 100644
+--- a/cobalt/android/apk/app/src/main/java/dev/cobalt/coat/javabridge/HTMLMediaElementExtension.java
++++ b/cobalt/android/apk/app/src/main/java/dev/cobalt/coat/javabridge/HTMLMediaElementExtension.java
+@@ -15,6 +15,9 @@
+ package dev.cobalt.coat.javabridge;
+ 
+ import android.content.Context;
++import dev.cobalt.coat.CobaltActivity;
++import dev.cobalt.media.MediaCodecBridge;
++import dev.cobalt.media.MediaCodecUtil;
+ import org.jni_zero.JNINamespace;
+ import org.jni_zero.NativeMethods;
+ 
+@@ -37,4 +40,15 @@ public class HTMLMediaElementExtension implements CobaltJavaScriptAndroidObject
+   public String canPlayType(String mimeType, String keySystem) {
+     return HTMLMediaElementExtensionJni.get().canPlayType(mimeType, keySystem);
+   }
++
++  @CobaltJavaScriptInterface
++  public String getPlaybackStats() {
++    return MediaCodecBridge.getPlaybackStatsJson();
++  }
++
++  @CobaltJavaScriptInterface
++  public void setHighRefreshRateEnabled(boolean enabled) {
++    MediaCodecUtil.setHighFrameRateEnabled(enabled);
++    CobaltActivity.setHighRefreshRateEnabled(enabled);
++  }
+ }
 diff --git a/cobalt/android/apk/app/src/main/java/dev/cobalt/dial/DIALServer.java b/cobalt/android/apk/app/src/main/java/dev/cobalt/dial/DIALServer.java
 index 2f344214b7d..2c8c11fc70f 100644
 --- a/cobalt/android/apk/app/src/main/java/dev/cobalt/dial/DIALServer.java
@@ -2158,10 +2375,124 @@ index 37941cc068a..a88bbd9f3bc 100644
      switch (audioFormat) {
        case AudioFormat.ENCODING_PCM_16BIT:
 diff --git a/cobalt/android/apk/app/src/main/java/dev/cobalt/media/MediaCodecBridge.java b/cobalt/android/apk/app/src/main/java/dev/cobalt/media/MediaCodecBridge.java
-index d76dcb53336..576041b03fe 100644
+index d76dcb53336..afa91abbb0b 100644
 --- a/cobalt/android/apk/app/src/main/java/dev/cobalt/media/MediaCodecBridge.java
 +++ b/cobalt/android/apk/app/src/main/java/dev/cobalt/media/MediaCodecBridge.java
-@@ -494,14 +494,13 @@ class MediaCodecBridge {
+@@ -37,19 +37,73 @@ import androidx.annotation.GuardedBy;
+ import androidx.annotation.NonNull;
+ import androidx.annotation.Nullable;
+ import dev.cobalt.media.MediaCodecFrameRateEstimator.FrameRateEstimator;
++import dev.cobalt.util.DisplayUtil;
+ import dev.cobalt.util.Log;
+ import dev.cobalt.util.SynchronizedHolder;
+ import java.nio.ByteBuffer;
+ import java.nio.ByteOrder;
+ import java.util.Locale;
+ import java.util.concurrent.atomic.AtomicInteger;
++import java.util.concurrent.atomic.AtomicLong;
+ import org.jni_zero.CalledByNative;
+ import org.jni_zero.JNINamespace;
+ import org.jni_zero.NativeMethods;
+ 
+ /** A wrapper of the MediaCodec class. */
+ @JNINamespace("starboard")
+-class MediaCodecBridge {
++public class MediaCodecBridge {
++  // Lock-free playback telemetry for the AstryxTube FPS overlay HUD.
++  private static final AtomicLong sTotalRenderedFrames = new AtomicLong(0);
++  private static volatile MediaCodecBridge sActiveVideoBridge = null;
++  private static volatile int sVideoWidth = 0;
++  private static volatile int sVideoHeight = 0;
++  private static volatile int sStreamFps = 0;
++  private static volatile double sPlaybackRate = 1.0;
++  private static volatile String sCodecLabel = "";
++  private static volatile boolean sIsTunneled = false;
++
++  private static String codecLabelFromMime(String mime) {
++    if (mime == null) {
++      return "";
++    }
++    if (mime.contains("av01")) {
++      return "AV1";
++    }
++    if (mime.contains("vp9")) {
++      return "VP9";
++    }
++    if (mime.contains("hevc")) {
++      return "HEVC";
++    }
++    if (mime.contains("avc")) {
++      return "H264";
++    }
++    if (mime.contains("vp8")) {
++      return "VP8";
++    }
++    return "";
++  }
++
++  public static String getPlaybackStatsJson() {
++    double hz = DisplayUtil.getDefaultDisplayRefreshRate();
++    if (hz <= 0.0) {
++      hz = 60.0;
++    }
++    boolean active = sActiveVideoBridge != null;
++    return String.format(
++        Locale.US,
++        "{\"rendered\":%d,\"hz\":%.2f,\"w\":%d,\"h\":%d,\"fps\":%d,\"rate\":%.2f,\"codec\":\"%s\",\"tunneled\":%s,\"active\":%s,\"hfr\":%s}",
++        sTotalRenderedFrames.get(),
++        hz,
++        sVideoWidth,
++        sVideoHeight,
++        sStreamFps,
++        sPlaybackRate,
++        sCodecLabel,
++        sIsTunneled ? "true" : "false",
++        active ? "true" : "false",
++        MediaCodecUtil.isHighFrameRateEnabled() ? "true" : "false");
++  }
+   // TODO: Use MediaFormat constants when part of the public API.
+   private static final String KEY_CROP_LEFT = "crop-left";
+   private static final String KEY_CROP_RIGHT = "crop-right";
+@@ -82,9 +136,12 @@ class MediaCodecBridge {
+ 
+   private final MediaCodec.OnFrameRenderedListener mFrameRendererListener;
+   private MediaCodec.OnFirstTunnelFrameReadyListener mFirstTunnelFrameReadyListener;
++  private volatile Surface mOutputSurface = null;
++  private float mLastSurfaceFrameRate = 0.0f;
+ 
+   private boolean shouldSkipVideoFrame(long presentationTimeUs, boolean isDecodeOnly) {
+-    final double kMaxAcceptedOperatingRate = 60.0;
++    final double kMaxAcceptedOperatingRate =
++        MediaCodecUtil.isHighFrameRateEnabled() ? 120.0 : 60.0;
+     if (isDecodeOnly) {
+       return true;
+     }
+@@ -347,6 +404,14 @@ class MediaCodecBridge {
+                 return;
+               }
+               mActiveFormat = new MediaFormatWrapper(format);
++              if (sActiveVideoBridge == MediaCodecBridge.this) {
++                int w = mActiveFormat.width();
++                int h = mActiveFormat.height();
++                if (w > 0 && h > 0) {
++                  sVideoWidth = w;
++                  sVideoHeight = h;
++                }
++              }
+               MediaCodecBridgeJni.get().onMediaCodecOutputFormatChanged(mNativeMediaCodecBridge);
+               if (mFrameRateEstimator != null) {
+                 mFrameRateEstimator.reset();
+@@ -366,6 +431,9 @@ class MediaCodecBridge {
+           new MediaCodec.OnFrameRenderedListener() {
+             @Override
+             public void onFrameRendered(MediaCodec codec, long presentationTimeUs, long nanoTime) {
++              if (sActiveVideoBridge == MediaCodecBridge.this) {
++                sTotalRenderedFrames.incrementAndGet();
++              }
+               synchronized (mNativeBridgeLock) {
+                 if (mNativeMediaCodecBridge == 0) {
+                   return;
+@@ -494,14 +562,13 @@ class MediaCodecBridge {
        mediaFormat.setByteBuffer(MediaFormat.KEY_HDR_STATIC_INFO, colorInfo.hdrStaticInfo);
      }
  
@@ -2179,7 +2510,121 @@ index d76dcb53336..576041b03fe 100644
      }
  
      if (maxWidth > 0 && maxHeight > 0) {
-@@ -676,7 +675,9 @@ class MediaCodecBridge {
+@@ -518,7 +585,7 @@ class MediaCodecBridge {
+     }
+ 
+     if (fps > 0) {
+-      if (videoCapabilities.areSizeAndRateSupported(maxWidth, maxHeight, fps)) {
++      if (MediaCodecUtil.areSizeAndRateSupported(videoCapabilities, maxWidth, maxHeight, fps)) {
+         Log.i(
+             TAG,
+             "Set maxWidth and maxHeight to (%d, %d)@%d per `areSizeAndRateSupported()`",
+@@ -533,15 +600,16 @@ class MediaCodecBridge {
+             maxWidth,
+             maxHeight,
+             fps);
+-        if (maxHeight >= 4320 && videoCapabilities.areSizeAndRateSupported(7680, 4320, fps)) {
++        if (maxHeight >= 4320
++            && MediaCodecUtil.areSizeAndRateSupported(videoCapabilities, 7680, 4320, fps)) {
+           maxWidth = 7680;
+           maxHeight = 4320;
+         } else if (maxHeight >= 2160
+-            && videoCapabilities.areSizeAndRateSupported(3840, 2160, fps)) {
++            && MediaCodecUtil.areSizeAndRateSupported(videoCapabilities, 3840, 2160, fps)) {
+           maxWidth = 3840;
+           maxHeight = 2160;
+         } else if (maxHeight >= 1080
+-            && videoCapabilities.areSizeAndRateSupported(1920, 1080, fps)) {
++            && MediaCodecUtil.areSizeAndRateSupported(videoCapabilities, 1920, 1080, fps)) {
+           maxWidth = 1920;
+           maxHeight = 1080;
+         } else {
+@@ -614,6 +682,18 @@ class MediaCodecBridge {
+       return;
+     }
+ 
++    sActiveVideoBridge = bridge;
++    sVideoWidth = widthHint;
++    sVideoHeight = heightHint;
++    sStreamFps = fps > 0 ? fps : 0;
++    sPlaybackRate = bridge.mPlaybackRate;
++    sCodecLabel = codecLabelFromMime(mime);
++    sIsTunneled = bridge.mIsTunnelingPlayback;
++    if (fps > 0) {
++      bridge.mFps = fps;
++      bridge.updateSurfaceFrameRate();
++    }
++
+     outCreateMediaCodecBridgeResult.mMediaCodecBridge = bridge;
+   }
+ 
+@@ -648,9 +728,13 @@ class MediaCodecBridge {
+       return;
+     }
+     mPlaybackRate = playbackRate;
++    if (sActiveVideoBridge == this) {
++      sPlaybackRate = playbackRate;
++    }
+     if (mFrameRateEstimator != null) {
+       updateOperatingRate();
+     }
++    updateSurfaceFrameRate();
+   }
+ 
+   private void updateFrameRate() {
+@@ -660,8 +744,51 @@ class MediaCodecBridge {
+     int fps = mFrameRateEstimator.getEstimatedFrameRate();
+     if (fps != FrameRateEstimator.INVALID_FRAME_RATE && mFps != fps) {
+       mFps = fps;
++      if (sActiveVideoBridge == this) {
++        sStreamFps = fps;
++      }
+       updateOperatingRate();
++      updateSurfaceFrameRate();
++    }
++  }
++
++  private void updateSurfaceFrameRate() {
++    if (Build.VERSION.SDK_INT < 30) {
++      return;
++    }
++    if (!DisplayUtil.supportsVariableOrHighRefreshRate()) {
++      return;
++    }
++    final Surface surface = mOutputSurface;
++    if (surface == null || mPlaybackRate <= 0.0 || mFps <= 0) {
++      return;
+     }
++    double maxFps = MediaCodecUtil.isHighFrameRateEnabled() ? 120.0 : 60.0;
++    final float targetFps = (float) Math.min(maxFps, Math.max(1.0, mPlaybackRate * mFps));
++    if (Math.abs(targetFps - mLastSurfaceFrameRate) < 0.25f) {
++      return;
++    }
++    mLastSurfaceFrameRate = targetFps;
++    mMainHandler.post(
++        () -> {
++          if (!surface.isValid()) {
++            return;
++          }
++          try {
++            if (Build.VERSION.SDK_INT >= 31) {
++              surface.setFrameRate(
++                  targetFps,
++                  Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE,
++                  Surface.CHANGE_FRAME_RATE_ONLY_IF_SEAMLESS);
++            } else {
++              surface.setFrameRate(
++                  targetFps, Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE);
++            }
++            Log.i(TAG, "Surface.setFrameRate(" + targetFps + ")");
++          } catch (Exception e) {
++            Log.w(TAG, "Failed to call Surface.setFrameRate(" + targetFps + ")", e);
++          }
++        });
+   }
+ 
+   private void updateOperatingRate() {
+@@ -676,7 +803,9 @@ class MediaCodecBridge {
        Log.e(TAG, "Failed to set operating rate with invalid fps " + mFps);
        return;
      }
@@ -2190,6 +2635,320 @@ index d76dcb53336..576041b03fe 100644
      if (mOperatingRate == operatingRate) {
        return;
      }
+@@ -733,6 +862,39 @@ class MediaCodecBridge {
+ 
+   @CalledByNative
+   public void release() {
++    final Surface surfaceToClear = mOutputSurface;
++    final float lastSurfaceFrameRate = mLastSurfaceFrameRate;
++    mOutputSurface = null;
++    mLastSurfaceFrameRate = 0.0f;
++    if (sActiveVideoBridge == this) {
++      sActiveVideoBridge = null;
++      sVideoWidth = 0;
++      sVideoHeight = 0;
++      sStreamFps = 0;
++      sPlaybackRate = 1.0;
++      sCodecLabel = "";
++      sIsTunneled = false;
++      if (surfaceToClear != null && lastSurfaceFrameRate > 0.0f && Build.VERSION.SDK_INT >= 30) {
++        mMainHandler.post(
++            () -> {
++              if (!surfaceToClear.isValid()) {
++                return;
++              }
++              try {
++                if (Build.VERSION.SDK_INT >= 31) {
++                  surfaceToClear.setFrameRate(
++                      0.0f,
++                      Surface.FRAME_RATE_COMPATIBILITY_DEFAULT,
++                      Surface.CHANGE_FRAME_RATE_ONLY_IF_SEAMLESS);
++                } else {
++                  surfaceToClear.setFrameRate(
++                      0.0f, Surface.FRAME_RATE_COMPATIBILITY_DEFAULT);
++                }
++              } catch (Exception ignored) {
++              }
++            });
++      }
++    }
+     try {
+       MediaCodecOutputTracker.get().unregister(this);
+       synchronized (mNativeBridgeLock) {
+@@ -910,6 +1072,9 @@ class MediaCodecBridge {
+   private void releaseOutputBuffer(int index, boolean render) {
+     try {
+       mMediaCodec.get().releaseOutputBuffer(index, render);
++      if (render && sActiveVideoBridge == this) {
++        sTotalRenderedFrames.incrementAndGet();
++      }
+       mActiveOutputBuffers.decrementAndGet();
+     } catch (IllegalStateException e) {
+       // TODO: May need to report the error to the caller. crbug.com/356498.
+@@ -921,6 +1086,9 @@ class MediaCodecBridge {
+   private void releaseOutputBufferAtTimestamp(int index, long renderTimestampNs) {
+     try {
+       mMediaCodec.get().releaseOutputBuffer(index, renderTimestampNs);
++      if (sActiveVideoBridge == this) {
++        sTotalRenderedFrames.incrementAndGet();
++      }
+       mActiveOutputBuffers.decrementAndGet();
+     } catch (IllegalStateException e) {
+       // TODO: May need to report the error to the caller. crbug.com/356498.
+@@ -954,6 +1122,7 @@ class MediaCodecBridge {
+ 
+       maybeSetMaxVideoInputSize(format);
+       mMediaCodec.get().configure(format, surface, crypto, flags);
++      mOutputSurface = surface;
+       return true;
+     } catch (IllegalArgumentException e) {
+       Log.e(TAG, "Cannot configure the video codec with IllegalArgumentException: ", e);
+diff --git a/cobalt/android/apk/app/src/main/java/dev/cobalt/media/MediaCodecUtil.java b/cobalt/android/apk/app/src/main/java/dev/cobalt/media/MediaCodecUtil.java
+index eb7e2327663..a640e467ac1 100644
+--- a/cobalt/android/apk/app/src/main/java/dev/cobalt/media/MediaCodecUtil.java
++++ b/cobalt/android/apk/app/src/main/java/dev/cobalt/media/MediaCodecUtil.java
+@@ -49,6 +49,15 @@ public class MediaCodecUtil {
+   private static final String SECURE_DECODER_SUFFIX = ".secure";
+   private static final String VP9_MIME_TYPE = "video/x-vnd.on2.vp9";
+   private static final String AV1_MIME_TYPE = "video/av01";
++  private static volatile boolean sHighFrameRateEnabled = true;
++
++  public static void setHighFrameRateEnabled(boolean enabled) {
++    sHighFrameRateEnabled = enabled;
++  }
++
++  public static boolean isHighFrameRateEnabled() {
++    return sHighFrameRateEnabled;
++  }
+ 
+   static {
+     if (Build.BRAND.equals("google")) {
+@@ -595,7 +604,29 @@ public class MediaCodecUtil {
+   @CalledByNative
+   public static boolean areSizeAndRateSupported(
+       MediaCodecInfo.VideoCapabilities videoCapabilities, int width, int height, double frameRate) {
+-    return videoCapabilities.areSizeAndRateSupported(width, height, frameRate);
++    if (!sHighFrameRateEnabled && frameRate > 62.0) {
++      return false;
++    }
++    if (videoCapabilities.areSizeAndRateSupported(width, height, frameRate)) {
++      return true;
++    }
++    if (sHighFrameRateEnabled
++        && frameRate > 60.0
++        && frameRate <= 122.0
++        && videoCapabilities.isSizeSupported(width, height)) {
++      try {
++        Range<Double> achievable = videoCapabilities.getAchievableFrameRatesFor(width, height);
++        if (achievable != null && achievable.getUpper() >= frameRate) {
++          return true;
++        }
++      } catch (IllegalArgumentException ignored) {
++        // Fall through to resolution capability check.
++      }
++      if (width <= 1920 && height <= 1088) {
++        return true;
++      }
++    }
++    return false;
+   }
+ 
+   @CalledByNative
+diff --git a/cobalt/android/apk/app/src/main/java/dev/cobalt/media/VideoFrameReleaseTimeHelper.java b/cobalt/android/apk/app/src/main/java/dev/cobalt/media/VideoFrameReleaseTimeHelper.java
+index 8146f8cf783..5f852d61420 100644
+--- a/cobalt/android/apk/app/src/main/java/dev/cobalt/media/VideoFrameReleaseTimeHelper.java
++++ b/cobalt/android/apk/app/src/main/java/dev/cobalt/media/VideoFrameReleaseTimeHelper.java
+@@ -49,10 +49,12 @@ public final class VideoFrameReleaseTimeHelper {
+   private static final int MIN_FRAMES_FOR_ADJUSTMENT = 6;
+   private static final long NANOS_PER_SECOND = 1000000000L;
+ 
+-  private final VSyncSampler mVsyncSampler;
+-  private final boolean mUseDefaultDisplayVsync;
+-  private final long mVsyncDurationNs;
+-  private final long mVsyncOffsetNs;
++  private VSyncSampler mVsyncSampler;
++  private boolean mUseDefaultDisplayVsync;
++  private boolean mIsEnabled;
++  private double mCurrentRefreshRate = DisplayUtil.DISPLAY_REFRESH_RATE_UNKNOWN;
++  private long mVsyncDurationNs;
++  private long mVsyncOffsetNs;
+ 
+   private long mLastFramePresentationTimeUs;
+   private long mAdjustedLastFrameTimeNs;
+@@ -74,24 +76,43 @@ public final class VideoFrameReleaseTimeHelper {
+   }
+ 
+   private VideoFrameReleaseTimeHelper(double defaultDisplayRefreshRate) {
+-    mUseDefaultDisplayVsync = defaultDisplayRefreshRate != DisplayUtil.DISPLAY_REFRESH_RATE_UNKNOWN;
+-    if (mUseDefaultDisplayVsync) {
+-      mVsyncSampler = VSyncSampler.getInstance();
+-      mVsyncDurationNs = (long) (NANOS_PER_SECOND / defaultDisplayRefreshRate);
+-      mVsyncOffsetNs = (mVsyncDurationNs * VSYNC_OFFSET_PERCENTAGE) / 100;
+-    } else {
++    updateDisplayRefreshRate(defaultDisplayRefreshRate);
++  }
++
++  private void updateDisplayRefreshRate(double displayRefreshRate) {
++    if (displayRefreshRate == DisplayUtil.DISPLAY_REFRESH_RATE_UNKNOWN
++        || displayRefreshRate <= 0.0) {
++      mUseDefaultDisplayVsync = false;
++      mCurrentRefreshRate = DisplayUtil.DISPLAY_REFRESH_RATE_UNKNOWN;
+       mVsyncSampler = null;
+-      mVsyncDurationNs = -1; // Value unused.
+-      mVsyncOffsetNs = -1; // Value unused.
++      mVsyncDurationNs = -1;
++      mVsyncOffsetNs = -1;
++      return;
++    }
++    if (mUseDefaultDisplayVsync && Math.abs(displayRefreshRate - mCurrentRefreshRate) <= 0.5) {
++      return;
++    }
++    boolean wasEnabled = mUseDefaultDisplayVsync;
++    mUseDefaultDisplayVsync = true;
++    mCurrentRefreshRate = displayRefreshRate;
++    if (mVsyncSampler == null) {
++      mVsyncSampler = VSyncSampler.getInstance();
++    }
++    mVsyncDurationNs = (long) (NANOS_PER_SECOND / displayRefreshRate);
++    mVsyncOffsetNs = (mVsyncDurationNs * VSYNC_OFFSET_PERCENTAGE) / 100;
++    if (wasEnabled) {
++      mHaveSync = false;
+     }
+   }
+ 
+   /** Enables the helper. */
+   @CalledByNative
+   public void enable() {
++    mIsEnabled = true;
+     mHaveSync = false;
+     mLastPlaybackRate = -1;
+-    if (mUseDefaultDisplayVsync) {
++    updateDisplayRefreshRate(DisplayUtil.getDefaultDisplayRefreshRate());
++    if (mUseDefaultDisplayVsync && mVsyncSampler != null) {
+       mVsyncSampler.addObserver();
+     }
+   }
+@@ -99,7 +120,8 @@ public final class VideoFrameReleaseTimeHelper {
+   /** Disables the helper. */
+   @CalledByNative
+   public void disable() {
+-    if (mUseDefaultDisplayVsync) {
++    mIsEnabled = false;
++    if (mUseDefaultDisplayVsync && mVsyncSampler != null) {
+       mVsyncSampler.removeObserver();
+     }
+   }
+@@ -119,6 +141,17 @@ public final class VideoFrameReleaseTimeHelper {
+     if (playbackRate == 0) {
+       return unadjustedReleaseTimeNs;
+     }
++    double displayRefreshRate = DisplayUtil.getDefaultDisplayRefreshRate();
++    if (displayRefreshRate != DisplayUtil.DISPLAY_REFRESH_RATE_UNKNOWN
++        && displayRefreshRate > 0.0
++        && (!mUseDefaultDisplayVsync
++            || Math.abs(displayRefreshRate - mCurrentRefreshRate) > 0.5)) {
++      boolean hadVsync = mUseDefaultDisplayVsync;
++      updateDisplayRefreshRate(displayRefreshRate);
++      if (!hadVsync && mIsEnabled && mVsyncSampler != null) {
++        mVsyncSampler.addObserver();
++      }
++    }
+     if (playbackRate != mLastPlaybackRate) {
+       // Resync if playback rate has changed.
+       mHaveSync = false;
+@@ -206,8 +239,10 @@ public final class VideoFrameReleaseTimeHelper {
+     // YT playback rate can be set to multiples of 0.25, ranging from 0.25 to 2.0 (e.g., 0.25, 0.5,
+     // 0.75, 1.0, 1.25, 1.5, 1.75, and 2.0). To prevent issues with floating-point conversions, the
+     // playback rate is converted to a long integer by multiplying it by 4.
+-    final long kPlaybackRateAdjustmentMultiplier = 4;
+-    long adjustedPlaybackRate = Math.round(playbackRate * kPlaybackRateAdjustmentMultiplier);
++    // Support 0.1x and 0.25x playback-rate increments (e.g., 1.1x, 1.25x, 1.5x, 2.0x).
++    final long kPlaybackRateAdjustmentMultiplier = 100;
++    long adjustedPlaybackRate =
++        Math.max(1L, Math.round(playbackRate * kPlaybackRateAdjustmentMultiplier));
+     return frameTimeNs / adjustedPlaybackRate * kPlaybackRateAdjustmentMultiplier;
+   }
+ 
+diff --git a/cobalt/android/apk/app/src/main/java/dev/cobalt/util/DisplayUtil.java b/cobalt/android/apk/app/src/main/java/dev/cobalt/util/DisplayUtil.java
+index 3e3fc5e130f..95d17938ab8 100644
+--- a/cobalt/android/apk/app/src/main/java/dev/cobalt/util/DisplayUtil.java
++++ b/cobalt/android/apk/app/src/main/java/dev/cobalt/util/DisplayUtil.java
+@@ -62,6 +62,7 @@ public class DisplayUtil {
+     void onDisplayChanged();
+   }
+ 
++  private static Context sCachedContext;
+   private static Display sDefaultDisplay;
+   private static DisplayMetrics sCachedDisplayMetrics = null;
+ 
+@@ -107,6 +108,35 @@ public class DisplayUtil {
+     return defaultDisplay != null ? defaultDisplay.getRefreshRate() : DISPLAY_REFRESH_RATE_UNKNOWN;
+   }
+ 
++  /**
++   * Returns true if the default display exposes multiple refresh rates or a >62Hz mode.
++   * Avoids triggering vendor DispService mode handshakes on fixed single-mode 60Hz panels.
++   */
++  public static boolean supportsVariableOrHighRefreshRate() {
++    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {
++      return false;
++    }
++    Display display = getDefaultDisplay();
++    if (display == null) {
++      return false;
++    }
++    if (display.getRefreshRate() > 62.0f) {
++      return true;
++    }
++    Display.Mode[] modes = display.getSupportedModes();
++    if (modes == null || modes.length <= 1) {
++      return false;
++    }
++    float firstRate = modes[0].getRefreshRate();
++    for (Display.Mode mode : modes) {
++      if (mode.getRefreshRate() > 62.0f
++          || Math.abs(mode.getRefreshRate() - firstRate) > 0.5f) {
++        return true;
++      }
++    }
++    return false;
++  }
++
+   /**
+    * Cache the default display and display metrics, this will be triggered when a NativeActivity
+    * starts.
+@@ -114,6 +144,7 @@ public class DisplayUtil {
+   public static void cacheDefaultDisplay(Context context) {
+     Display display = getDisplayFromContext(context);
+     synchronized (DisplayUtil.class) {
++      sCachedContext = context;
+       sDefaultDisplay = display;
+       sCachedDisplayMetrics = ((Activity) context).getResources().getDisplayMetrics();
+     }
+@@ -227,6 +258,23 @@ public class DisplayUtil {
+ 
+         @Override
+         public void onDisplayChanged(int displayId) {
++          if (displayId == Display.DEFAULT_DISPLAY) {
++            Context context;
++            synchronized (DisplayUtil.class) {
++              context = sCachedContext;
++            }
++            if (context != null) {
++              try {
++                Display display = getDisplayFromContext(context);
++                if (display != null) {
++                  synchronized (DisplayUtil.class) {
++                    sDefaultDisplay = display;
++                  }
++                }
++              } catch (Exception ignored) {
++              }
++            }
++          }
+           DisplayUtilJni.get().onDisplayChanged();
+           notifyListeners(displayId);
+         }
 diff --git a/cobalt/browser/BUILD.gn b/cobalt/browser/BUILD.gn
 index d7d1c3b5b65..6ebf7f49a27 100644
 --- a/cobalt/browser/BUILD.gn
@@ -2466,7 +3225,7 @@ index 00000000000..6bc5c12b45b
 +}
 diff --git a/cobalt/browser/h5vcc_astryxtube/h5vcc_astryxtube_impl.cc b/cobalt/browser/h5vcc_astryxtube/h5vcc_astryxtube_impl.cc
 new file mode 100644
-index 00000000000..664dbda1695
+index 00000000000..8de07f29bc5
 --- /dev/null
 +++ b/cobalt/browser/h5vcc_astryxtube/h5vcc_astryxtube_impl.cc
 @@ -0,0 +1,93 @@
@@ -2527,7 +3286,7 @@ index 00000000000..664dbda1695
 +    return;
 +  }
 +#endif
-+  std::move(callback).Run("1.0.8");
++  std::move(callback).Run("1.0.9");
 +}
 +
 +void H5vccAstryxTubeImpl::GetArchitecture(GetArchitectureCallback callback) {
@@ -3296,6 +4055,19 @@ index 99b78a71585..66413c31896 100644
      return;
    }
  
+diff --git a/starboard/android/shared/media_codec_video_decoder.h b/starboard/android/shared/media_codec_video_decoder.h
+index 844c86af657..39bcad26978 100644
+--- a/starboard/android/shared/media_codec_video_decoder.h
++++ b/starboard/android/shared/media_codec_video_decoder.h
+@@ -127,7 +127,7 @@ class MediaCodecVideoDecoder : public VideoDecoder,
+   // which is device dependent. The media decoder may stall if we hold all
+   // output buffers. But it would continue working once we release output
+   // buffer.
+-  size_t GetMaxNumberOfCachedFrames() const override { return 12; }
++  size_t GetMaxNumberOfCachedFrames() const override { return 16; }
+ 
+   void WriteInputBuffers(const InputBuffers& input_buffers) override;
+   void WriteEndOfStream() override;
 diff --git a/starboard/android/shared/media_is_video_supported.cc b/starboard/android/shared/media_is_video_supported.cc
 index dcae0e3c20a..dc5617e6984 100644
 --- a/starboard/android/shared/media_is_video_supported.cc
@@ -3644,7 +4416,7 @@ index 00000000000..58e3fba6478
 +}
 diff --git a/third_party/blink/renderer/modules/cobalt/h5vcc_astryx_tube/h_5_vcc_astryx_tube.cc b/third_party/blink/renderer/modules/cobalt/h5vcc_astryx_tube/h_5_vcc_astryx_tube.cc
 new file mode 100644
-index 00000000000..4ce8f026321
+index 00000000000..59281bbebea
 --- /dev/null
 +++ b/third_party/blink/renderer/modules/cobalt/h5vcc_astryx_tube/h_5_vcc_astryx_tube.cc
 @@ -0,0 +1,191 @@
@@ -3734,7 +4506,7 @@ index 00000000000..4ce8f026321
 +  auto* env = base::android::AttachCurrentThread();
 +  return String::FromUTF8(bridge->GetVersion(env));
 +#else
-+  return "1.0.8";
++  return "1.0.9";
 +#endif
 +}
 +

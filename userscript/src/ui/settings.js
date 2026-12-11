@@ -1,14 +1,14 @@
 // Minimalist AstryxTube Settings UI:
-// Keeps ONLY AdBlock, SponsorBlock, DeArrow, Video Player (Quality/Codec/Speed), Clock, & Shorts.
+// Keeps ONLY AdBlock, SponsorBlock, DeArrow, Video Player (Quality/Codec/120fps/FPS Overlay/Speed), Clock, & Shorts.
 import { configRead } from '../config.js';
 import { showModal, buttonItem, overlayPanelItemListRenderer } from '../utils/ytUI.js';
 import resolveCommand from '../utils/router.js';
 
 function getAppVersion() {
   try {
-    return window.h5vcc?.astryxtube?.GetVersion?.() || '1.0.8';
+    return window.h5vcc?.astryxtube?.GetVersion?.() || '1.0.9';
   } catch (_) {
-    return '1.0.8';
+    return '1.0.9';
   }
 }
 
@@ -103,7 +103,7 @@ export default function showAstryxSettings(update = false, parameters = null) {
       menuId: 'at-player-settings',
       menuHeader: {
         title: 'Video Player',
-        subtitle: 'Quality, hardware codec, and playback speed',
+        subtitle: 'Quality, 120fps, FPS overlay, codec, and playback speed',
       },
       options: [
         {
@@ -113,7 +113,7 @@ export default function showAstryxSettings(update = false, parameters = null) {
           menuId: 'at-preferred-quality',
           menuHeader: {
             title: 'Preferred Video Quality',
-            subtitle: 'TCL 4K panel supports up to 2160p @ 60fps',
+            subtitle: 'Supports up to 2160p @ 60fps & 1080p @ 120fps',
           },
           options: ['Auto', '2160p', '1440p', '1080p', '720p', '480p', '360p'].map((q) => ({
             name: q,
@@ -157,6 +157,18 @@ export default function showAstryxSettings(update = false, parameters = null) {
             key: 'speedSettingsIncrement',
             value: inc,
           })),
+        },
+        {
+          name: 'Show FPS Overlay',
+          subtitle: 'Live video FPS, display Hz, resolution & dropped frames',
+          icon: 'SPEEDOMETER',
+          value: 'enableFpsOverlay',
+        },
+        {
+          name: '120fps High Frame Rate',
+          subtitle: 'Allow 120fps streams & 120Hz display refresh when supported',
+          icon: 'VIDEO_QUALITY',
+          value: 'enable120Fps',
         },
       ],
     },

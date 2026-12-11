@@ -9,7 +9,7 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 OUT_DIR="${ROOT_DIR}/out"
-VERSION="${ASTRYXTUBE_VERSION:-1.0.8}"
+VERSION="${ASTRYXTUBE_VERSION:-1.0.9}"
 APK_OUT="${OUT_DIR}/AstryxTube-arm-v${VERSION}.apk"
 COLIMA_SRC="/mnt/lima-colima/cobalt-work/cobalt/src"
 

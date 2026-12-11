@@ -461,7 +461,7 @@ function patchSettingsMenu(settingsObject) {
         parameters: [],
       },
     },
-    'AdBlock, SponsorBlock, DeArrow, Quality, Codec, Speed, Clock & Shorts',
+    'AdBlock, SponsorBlock, DeArrow, Quality, Codec, 120fps, FPS Overlay, Speed, Clock & Shorts',
     'https://www.gstatic.com/ytlr/img/parent_code.png'
   );
   settingsObject.items.unshift(SettingsCategory('astryxtube_category', [openAction]));
@@ -525,8 +525,23 @@ export function filterYouTubeResponse(r) {
       r.messages = r.messages.filter((msg) => !msg?.youThereRenderer);
     }
 
-    // 3. Preferred video codec filtering (fixed key mismatch + null safety)
+    // 3. 120fps gate & preferred video codec filtering (fixed key mismatch + null safety)
     if (Array.isArray(r.streamingData?.adaptiveFormats)) {
+      if (configRead('enable120Fps') === false) {
+        const hasStandardFps = r.streamingData.adaptiveFormats.some(
+          (fmt) =>
+            typeof fmt?.mimeType === 'string' &&
+            fmt.mimeType.startsWith('video/') &&
+            !(Number(fmt?.fps) > 62)
+        );
+        if (hasStandardFps) {
+          r.streamingData.adaptiveFormats = r.streamingData.adaptiveFormats.filter((fmt) => {
+            const mime = fmt?.mimeType;
+            if (typeof mime !== 'string' || !mime.startsWith('video/')) return true;
+            return !(Number(fmt?.fps) > 62);
+          });
+        }
+      }
       const preferredCodec = configRead('preferredVideoCodec');
       if (preferredCodec && preferredCodec !== 'any') {
         const hasPreferred = r.streamingData.adaptiveFormats.some(

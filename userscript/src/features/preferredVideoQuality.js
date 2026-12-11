@@ -6,6 +6,15 @@ let player = null;
 let lastVideoId = null;
 let appliedForVideo = false;
 
+function parseFps(q) {
+  if (Number.isFinite(q?.fps) && q.fps > 0) return q.fps;
+  if (typeof q?.qualityLabel === 'string') {
+    const match = q.qualityLabel.match(/p(\d+)/i);
+    if (match) return parseInt(match[1], 10) || 30;
+  }
+  return 30;
+}
+
 function determineQuality(preference) {
   const available = player?.getAvailableQualityData?.();
   if (!Array.isArray(available) || available.length === 0) return 'highres';
@@ -13,24 +22,38 @@ function determineQuality(preference) {
   const targetHeight = parseInt(preference, 10) || 0;
   if (!targetHeight) return 'auto';
 
-  const parsed = available
-    .map((q) => ({ quality: q.quality, height: parseInt(q.qualityLabel, 10) || 0 }))
+  const allow120 = configRead('enable120Fps') !== false;
+  let parsed = available
+    .map((q) => ({
+      quality: q.quality,
+      height: parseInt(q.qualityLabel, 10) || 0,
+      fps: parseFps(q),
+    }))
     .filter((q) => q.height > 0);
 
   if (parsed.length === 0) return 'highres';
 
-  // Exact match first
-  const exact = parsed.find((q) => q.height === targetHeight);
-  if (exact) return exact.quality;
+  if (!allow120) {
+    const standardFps = parsed.filter((q) => q.fps <= 62);
+    if (standardFps.length > 0) {
+      parsed = standardFps;
+    }
+  }
 
-  // Highest available quality <= targetHeight
+  // Exact resolution match first, preferring highest frame rate (120fps > 60fps > 30fps)
+  const exact = parsed
+    .filter((q) => q.height === targetHeight)
+    .sort((a, b) => b.fps - a.fps);
+  if (exact.length > 0) return exact[0].quality;
+
+  // Highest available quality <= targetHeight, preferring highest frame rate
   const belowOrEqual = parsed
     .filter((q) => q.height <= targetHeight)
-    .sort((a, b) => b.height - a.height);
+    .sort((a, b) => b.height - a.height || b.fps - a.fps);
   if (belowOrEqual.length > 0) return belowOrEqual[0].quality;
 
-  // Otherwise lowest available quality above target
-  parsed.sort((a, b) => a.height - b.height);
+  // Otherwise lowest available quality above target, preferring highest frame rate
+  parsed.sort((a, b) => a.height - b.height || b.fps - a.fps);
   return parsed[0].quality;
 }
 
@@ -87,7 +110,7 @@ onPlayer((el) => {
 });
 
 configChangeEmitter.addListener((key) => {
-  if (key === 'preferredVideoQuality') {
+  if (key === 'preferredVideoQuality' || key === 'enable120Fps') {
     applyQuality(true);
   }
 });

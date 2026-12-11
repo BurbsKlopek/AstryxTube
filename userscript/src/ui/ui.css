@@ -48,3 +48,25 @@ div[idomkey="shadow"] {
 #astryxtube-clock.at-clock-hidden {
   display: none;
 }
+
+/* On-screen Live FPS Overlay (CSP-safe, solid alpha, zero GPU blur overhead). */
+#astryxtube-fps {
+  position: fixed;
+  top: 1.8%;
+  left: 3%;
+  z-index: 9999;
+  pointer-events: none;
+  user-select: none;
+  padding: 5px 12px;
+  border-radius: 8px;
+  background: rgba(6, 12, 20, 0.78);
+  border: 1px solid rgba(0, 229, 255, 0.45);
+  color: #e6fbff;
+  font-family: "YouTube Sans", Roboto, Arial, sans-serif;
+  font-size: 1.05em;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.9);
+}

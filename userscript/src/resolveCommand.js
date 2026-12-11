@@ -58,6 +58,12 @@ function dispatchCustomAction(action, parameters) {
     case 'ENTER_PIP':
       window.h5vcc?.astryxtube?.EnterPIP?.();
       break;
+    case 'TOGGLE_FPS_OVERLAY': {
+      const next = !configRead('enableFpsOverlay');
+      configWrite('enableFpsOverlay', next);
+      showToast('AstryxTube', next ? 'FPS Overlay: On' : 'FPS Overlay: Off');
+      break;
+    }
     case 'SHOW_TOAST':
       showToast('AstryxTube', parameters);
       break;
@@ -152,6 +158,28 @@ export function patchResolveCommand() {
           ]);
           pipBtn.compactLinkRenderer.__astryxPip = true;
           items.splice(Math.min(2, items.length), 0, pipBtn);
+        }
+
+        // Quick in-player toggle for Live FPS Overlay
+        const fpsOn = Boolean(configRead('enableFpsOverlay'));
+        const existingFps = items.find((it) => it?.compactLinkRenderer?.__astryxFps);
+        if (existingFps) {
+          if (existingFps.compactLinkRenderer.title) {
+            existingFps.compactLinkRenderer.title.simpleText = fpsOn
+              ? 'FPS Overlay: On'
+              : 'FPS Overlay: Off';
+          }
+        } else {
+          const fpsBtn = buttonItem(
+            { title: fpsOn ? 'FPS Overlay: On' : 'FPS Overlay: Off', subtitle: 'AstryxTube' },
+            { icon: 'SPEEDOMETER' },
+            [
+              { customAction: { action: 'TOGGLE_FPS_OVERLAY' } },
+              { signalAction: { signal: 'POPUP_BACK' } },
+            ]
+          );
+          fpsBtn.compactLinkRenderer.__astryxFps = true;
+          items.push(fpsBtn);
         }
       }
     }
