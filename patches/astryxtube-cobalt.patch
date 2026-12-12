@@ -1,5 +1,5 @@
 diff --git a/cobalt/android/BUILD.gn b/cobalt/android/BUILD.gn
-index a78eda338b1..ee15924dac8 100644
+index a78eda338b1..d4d1fff7db3 100644
 --- a/cobalt/android/BUILD.gn
 +++ b/cobalt/android/BUILD.gn
 @@ -5,6 +5,15 @@ import("//cobalt/build/configs/cobalt.gni")
@@ -45,8 +45,8 @@ index a78eda338b1..ee15924dac8 100644
 -  keystore_path = "../../../../.android/debug.keystore"
 -  keystore_name = "androiddebugkey"
 -  keystore_password = "android"
-+  version_code = "109"
-+  version_name = "1.0.9"
++  version_code = "110"
++  version_name = "1.0.10"
 +  keystore_path = astryxtube_keystore_path
 +  keystore_name = astryxtube_keystore_name
 +  keystore_password = astryxtube_keystore_password
@@ -271,7 +271,7 @@ index 1ca56bae0ed..4b68cc5601c 100644
    }
  }
 diff --git a/cobalt/android/apk/app/src/main/java/dev/cobalt/coat/BaseCobaltActivity.java b/cobalt/android/apk/app/src/main/java/dev/cobalt/coat/BaseCobaltActivity.java
-index 1f528f3a490..65e7708432b 100644
+index 1f528f3a490..083cf65bc11 100644
 --- a/cobalt/android/apk/app/src/main/java/dev/cobalt/coat/BaseCobaltActivity.java
 +++ b/cobalt/android/apk/app/src/main/java/dev/cobalt/coat/BaseCobaltActivity.java
 @@ -30,6 +30,7 @@ import dev.cobalt.util.Log;
@@ -448,8 +448,19 @@ index 1f528f3a490..65e7708432b 100644
    }
  
    /*
+@@ -247,6 +342,10 @@ public abstract class BaseCobaltActivity extends Activity {
+    */
+   public void resetVideoSurface() {}
+ 
++  public void resetVideoSurfacePreservingBounds() {
++    resetVideoSurface();
++  }
++
+   public void setVideoSurfaceBounds(final int x, final int y, final int width, final int height) {}
+ 
+   public long getAppStartTimestamp() {
 diff --git a/cobalt/android/apk/app/src/main/java/dev/cobalt/coat/BaseStarboardBridge.java b/cobalt/android/apk/app/src/main/java/dev/cobalt/coat/BaseStarboardBridge.java
-index 3214b7b6f28..a52996e8135 100644
+index 3214b7b6f28..018ba0314f8 100644
 --- a/cobalt/android/apk/app/src/main/java/dev/cobalt/coat/BaseStarboardBridge.java
 +++ b/cobalt/android/apk/app/src/main/java/dev/cobalt/coat/BaseStarboardBridge.java
 @@ -21,7 +21,6 @@ import static dev.cobalt.util.Log.TAG;
@@ -460,7 +471,23 @@ index 3214b7b6f28..a52996e8135 100644
  import android.app.ApplicationExitInfo;
  import android.app.Service;
  import android.app.PictureInPictureParams;
-@@ -1035,160 +1034,69 @@ public class BaseStarboardBridge {
+@@ -821,6 +820,15 @@ public class BaseStarboardBridge {
+     }
+   }
+ 
++  @SuppressWarnings("unused")
++  @CalledByNative
++  public void resetVideoSurfacePreservingBounds() {
++    Activity activity = mActivityHolder.get();
++    if (activity instanceof BaseCobaltActivity) {
++      ((BaseCobaltActivity) activity).resetVideoSurfacePreservingBounds();
++    }
++  }
++
+   @SuppressWarnings("unused")
+   @CalledByNative
+   public void setVideoSurfaceBounds(final int x, final int y, final int width, final int height) {
+@@ -1035,160 +1043,69 @@ public class BaseStarboardBridge {
      }
    }
  
@@ -652,10 +679,34 @@ index 3214b7b6f28..a52996e8135 100644
    public static class Size {
      private final int mWidth;
 diff --git a/cobalt/android/apk/app/src/main/java/dev/cobalt/coat/CobaltActivity.java b/cobalt/android/apk/app/src/main/java/dev/cobalt/coat/CobaltActivity.java
-index 381ed1b693b..9ae9e27f8d2 100644
+index 381ed1b693b..24ff265ac5d 100644
 --- a/cobalt/android/apk/app/src/main/java/dev/cobalt/coat/CobaltActivity.java
 +++ b/cobalt/android/apk/app/src/main/java/dev/cobalt/coat/CobaltActivity.java
-@@ -139,12 +139,17 @@ public abstract class CobaltActivity extends BaseCobaltActivity {
+@@ -25,6 +25,7 @@ import android.os.Looper;
+ import android.os.SystemClock;
+ import android.text.TextUtils;
+ import android.view.Display;
++import android.view.Gravity;
+ import android.view.KeyEvent;
+ import android.view.Surface;
+ import android.view.View;
+@@ -63,6 +64,7 @@ import java.util.List;
+ import java.util.Locale;
+ import java.util.Map;
+ import java.util.concurrent.atomic.AtomicInteger;
++import java.util.concurrent.atomic.AtomicLong;
+ import org.chromium.base.CommandLine;
+ import org.chromium.base.library_loader.LibraryLoader;
+ import org.chromium.base.library_loader.LibraryProcessType;
+@@ -100,6 +102,7 @@ public abstract class CobaltActivity extends BaseCobaltActivity {
+   private VideoSurfaceView mVideoSurfaceView;
+ 
+   private boolean mForceCreateNewVideoSurfaceView;
++  private final AtomicLong mVideoSurfaceBoundsSeq = new AtomicLong(0);
+ 
+   private ShellManager mShellManager;
+   private ActivityWindowAndroid mWindowAndroid;
+@@ -139,12 +142,17 @@ public abstract class CobaltActivity extends BaseCobaltActivity {
    // to Escape), this flag is used by OnBackInvokedCallback to detect physical key presses and
    // bypass simulated key dispatching.
    private boolean mPhysicalBackKeyPressed = false;
@@ -674,7 +725,7 @@ index 381ed1b693b..9ae9e27f8d2 100644
            }
          }
        };
-@@ -378,16 +383,30 @@ public abstract class CobaltActivity extends BaseCobaltActivity {
+@@ -378,16 +386,30 @@ public abstract class CobaltActivity extends BaseCobaltActivity {
      finish();
    }
  
@@ -709,7 +760,7 @@ index 381ed1b693b..9ae9e27f8d2 100644
    }
  
    @Override
-@@ -395,23 +414,31 @@ public abstract class CobaltActivity extends BaseCobaltActivity {
+@@ -395,23 +417,31 @@ public abstract class CobaltActivity extends BaseCobaltActivity {
      if (keyCode == KeyEvent.KEYCODE_BACK) {
        mPhysicalBackKeyPressed = true;
      }
@@ -747,7 +798,7 @@ index 381ed1b693b..9ae9e27f8d2 100644
    }
  
    // Initially copied from ContentShellActiviy.java
-@@ -492,6 +519,7 @@ public abstract class CobaltActivity extends BaseCobaltActivity {
+@@ -492,6 +522,7 @@ public abstract class CobaltActivity extends BaseCobaltActivity {
    @Override
    protected void onCreate(Bundle savedInstanceState) {
      super.onCreate(savedInstanceState);
@@ -755,7 +806,7 @@ index 381ed1b693b..9ae9e27f8d2 100644
  
      startDIALServers();
      
-@@ -517,9 +545,19 @@ public abstract class CobaltActivity extends BaseCobaltActivity {
+@@ -517,9 +548,19 @@ public abstract class CobaltActivity extends BaseCobaltActivity {
      }
      StartupGuard.getInstance().setStartupMilestone(StartupGuard.ACTIVITY_ON_START);
  
@@ -775,7 +826,7 @@ index 381ed1b693b..9ae9e27f8d2 100644
    }
  
    /**
-@@ -550,11 +588,16 @@ public abstract class CobaltActivity extends BaseCobaltActivity {
+@@ -550,11 +591,16 @@ public abstract class CobaltActivity extends BaseCobaltActivity {
        Log.d(
            TAG,
            "Add JavaScriptAndroidObject:" + javascriptAndroidObject.getJavaScriptInterfaceName());
@@ -797,7 +848,7 @@ index 381ed1b693b..9ae9e27f8d2 100644
      }
    }
  
-@@ -564,13 +607,21 @@ public abstract class CobaltActivity extends BaseCobaltActivity {
+@@ -564,13 +610,21 @@ public abstract class CobaltActivity extends BaseCobaltActivity {
     * BootCompleteReceiver didn't trigger or if the app is started before boot completed.
     */
    private void startDIALServers() {
@@ -826,7 +877,7 @@ index 381ed1b693b..9ae9e27f8d2 100644
    }
  
    /**
-@@ -602,14 +653,15 @@ public abstract class CobaltActivity extends BaseCobaltActivity {
+@@ -602,14 +656,15 @@ public abstract class CobaltActivity extends BaseCobaltActivity {
        createNewSurfaceView();
      }
  
@@ -843,7 +894,7 @@ index 381ed1b693b..9ae9e27f8d2 100644
  
      super.onStart();
  
-@@ -653,9 +705,7 @@ public abstract class CobaltActivity extends BaseCobaltActivity {
+@@ -653,9 +708,7 @@ public abstract class CobaltActivity extends BaseCobaltActivity {
    @Override
    protected void onStop() {
      long stopTimestamp = System.nanoTime() / 1000L;
@@ -854,7 +905,7 @@ index 381ed1b693b..9ae9e27f8d2 100644
      super.onStop();
  
      if (useStarboardLifeCycle()) {
-@@ -710,6 +760,7 @@ public abstract class CobaltActivity extends BaseCobaltActivity {
+@@ -710,6 +763,7 @@ public abstract class CobaltActivity extends BaseCobaltActivity {
    @Override
    protected void onResume() {
      super.onResume();
@@ -862,7 +913,7 @@ index 381ed1b693b..9ae9e27f8d2 100644
      StartupGuard.getInstance().setStartupMilestone(StartupGuard.ACTIVITY_ON_STOP);
      checkAndRetryOnNetworkOnline();
      View rootView = getWindow().getDecorView().getRootView();
-@@ -727,13 +778,17 @@ public abstract class CobaltActivity extends BaseCobaltActivity {
+@@ -727,13 +781,17 @@ public abstract class CobaltActivity extends BaseCobaltActivity {
  
    @Override
    protected void onDestroy() {
@@ -886,7 +937,7 @@ index 381ed1b693b..9ae9e27f8d2 100644
      }
      if (mShellManager != null) {
        mShellManager.destroy();
-@@ -901,7 +956,14 @@ public abstract class CobaltActivity extends BaseCobaltActivity {
+@@ -901,39 +959,67 @@ public abstract class CobaltActivity extends BaseCobaltActivity {
    @Override
    public void onRequestPermissionsResult(
        int requestCode, String[] permissions, int[] grantResults) {
@@ -901,8 +952,43 @@ index 381ed1b693b..9ae9e27f8d2 100644
 +    }
    }
  
++  @Override
    public void resetVideoSurface() {
-@@ -929,7 +991,13 @@ public abstract class CobaltActivity extends BaseCobaltActivity {
++    resetVideoSurfaceInternal(false);
++  }
++
++  @Override
++  public void resetVideoSurfacePreservingBounds() {
++    resetVideoSurfaceInternal(true);
++  }
++
++  private void resetVideoSurfaceInternal(final boolean preserveBounds) {
+     if (mIsCobaltUsingAndroidOverlay) {
+       return;
+     }
++    final long seqAtRequest = mVideoSurfaceBoundsSeq.get();
+     runOnUiThread(
+         new Runnable() {
+           @Override
+           public void run() {
+-            createNewSurfaceView();
++            createNewSurfaceView(preserveBounds || mVideoSurfaceBoundsSeq.get() != seqAtRequest);
+           }
+         });
+   }
+ 
++  @Override
+   public void setVideoSurfaceBounds(final int x, final int y, final int width, final int height) {
+     if (mIsCobaltUsingAndroidOverlay) {
+       return;
+     }
+-    if (width == 0 || height == 0) {
++    if (width <= 0 || height <= 0) {
+       // The SurfaceView should be covered by our UI layer in this case.
+       return;
+     }
++    mVideoSurfaceBoundsSeq.incrementAndGet();
+     runOnUiThread(
          new Runnable() {
            @Override
            public void run() {
@@ -915,12 +1001,35 @@ index 381ed1b693b..9ae9e27f8d2 100644
 +            }
              // Since mVideoSurfaceView is added directly to the Activity's content view, which is a
              // FrameLayout, we expect its layout params to become FrameLayout.LayoutParams.
++            // Always anchor to TOP|LEFT with right/bottom margins 0 (never x+width/y+height).
              if (layoutParams instanceof FrameLayout.LayoutParams frameLayoutParams) {
-@@ -953,10 +1021,13 @@ public abstract class CobaltActivity extends BaseCobaltActivity {
+-              frameLayoutParams.setMargins(x, y, x + width, y + height);
++              frameLayoutParams.gravity = Gravity.TOP | Gravity.LEFT;
++              frameLayoutParams.setMargins(x, y, 0, 0);
+             } else {
+               Log.w(
+                   TAG,
+@@ -942,31 +1028,45 @@ public abstract class CobaltActivity extends BaseCobaltActivity {
+             }
+             layoutParams.width = width;
+             layoutParams.height = height;
+-            // Even though as a NativeActivity we're not using the Android UI framework, by setting
+-            // the  layout params it will force a layout to be requested. That will cause the
+-            // SurfaceView to position its underlying Surface to match the screen coordinates of
+-            // where the view would be in a UI layout and to set the surface transform matrix to
+-            // match the view's size.
++            // Force a layout pass so SurfaceView updates its BLAST surface bounds.
+             mVideoSurfaceView.setLayoutParams(layoutParams);
+           }
+         });
    }
  
    private void createNewSurfaceView() {
 -    if (mIsCobaltUsingAndroidOverlay) {
++    createNewSurfaceView(false);
++  }
++
++  private void createNewSurfaceView(boolean preserveBounds) {
 +    if (mIsCobaltUsingAndroidOverlay || mVideoSurfaceView == null) {
        return;
      }
@@ -929,9 +1038,34 @@ index 381ed1b693b..9ae9e27f8d2 100644
 +      return;
 +    }
      if (parent instanceof FrameLayout frameLayout) {
++      FrameLayout.LayoutParams newLayoutParams =
++          new FrameLayout.LayoutParams(
++              LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT, Gravity.TOP | Gravity.LEFT);
++      if (preserveBounds) {
++        LayoutParams oldParams = mVideoSurfaceView.getLayoutParams();
++        if (oldParams instanceof FrameLayout.LayoutParams oldFrameParams) {
++          newLayoutParams = new FrameLayout.LayoutParams(
++              oldFrameParams.width, oldFrameParams.height, Gravity.TOP | Gravity.LEFT);
++          newLayoutParams.setMargins(oldFrameParams.leftMargin, oldFrameParams.topMargin, 0, 0);
++        } else if (oldParams != null) {
++          newLayoutParams = new FrameLayout.LayoutParams(
++              oldParams.width, oldParams.height, Gravity.TOP | Gravity.LEFT);
++        }
++      }
        int index = frameLayout.indexOfChild(mVideoSurfaceView);
        frameLayout.removeView(mVideoSurfaceView);
-@@ -1101,6 +1172,83 @@ public abstract class CobaltActivity extends BaseCobaltActivity {
+       Log.i(TAG, "removed mVideoSurfaceView at index:" + index);
+ 
+       mVideoSurfaceView = new VideoSurfaceView(this);
+-      frameLayout.addView(
+-          mVideoSurfaceView,
+-          index,
+-          new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
++      frameLayout.addView(mVideoSurfaceView, index, newLayoutParams);
+       Log.i(TAG, "inserted new mVideoSurfaceView at index:" + index);
+     } else {
+       Log.w(TAG, "Unexpected surface view parent class " + parent.getClass().getName());
+@@ -1101,6 +1201,83 @@ public abstract class CobaltActivity extends BaseCobaltActivity {
      }
    }
  
@@ -1015,7 +1149,7 @@ index 381ed1b693b..9ae9e27f8d2 100644
    public void setFrameRate(float frameRate, int strategy) {
      if (Build.VERSION.SDK_INT < 30) {
        return;
-@@ -1111,9 +1259,15 @@ public abstract class CobaltActivity extends BaseCobaltActivity {
+@@ -1111,9 +1288,15 @@ public abstract class CobaltActivity extends BaseCobaltActivity {
            @Override
            public void run() {
              Surface videoSurface = VideoSurfaceView.getCurrentSurface();
@@ -3225,7 +3359,7 @@ index 00000000000..6bc5c12b45b
 +}
 diff --git a/cobalt/browser/h5vcc_astryxtube/h5vcc_astryxtube_impl.cc b/cobalt/browser/h5vcc_astryxtube/h5vcc_astryxtube_impl.cc
 new file mode 100644
-index 00000000000..8de07f29bc5
+index 00000000000..45386054276
 --- /dev/null
 +++ b/cobalt/browser/h5vcc_astryxtube/h5vcc_astryxtube_impl.cc
 @@ -0,0 +1,93 @@
@@ -3286,7 +3420,7 @@ index 00000000000..8de07f29bc5
 +    return;
 +  }
 +#endif
-+  std::move(callback).Run("1.0.9");
++  std::move(callback).Run("1.0.10");
 +}
 +
 +void H5vccAstryxTubeImpl::GetArchitecture(GetArchitectureCallback callback) {
@@ -3901,10 +4035,23 @@ index fb15a6c1bbc..3b382d22075 100644
  // When enabled, Cobalt uses AndroidOverlay for SbPlayer, otherwise it uses VideoSurfaceView.
  BASE_FEATURE(kCobaltUsingAndroidOverlay,
 diff --git a/starboard/android/shared/base_starboard_bridge.cc b/starboard/android/shared/base_starboard_bridge.cc
-index 7a679a43879..636f84b1162 100644
+index 7a679a43879..5de57c24b9f 100644
 --- a/starboard/android/shared/base_starboard_bridge.cc
 +++ b/starboard/android/shared/base_starboard_bridge.cc
-@@ -461,19 +461,13 @@ void StarboardBridge::HideSplashScreen(JNIEnv* env) const {
+@@ -386,6 +386,12 @@ void StarboardBridge::ResetVideoSurface(JNIEnv* env) {
+   return Java_BaseStarboardBridge_resetVideoSurface(env, j_starboard_bridge_);
+ }
+ 
++void StarboardBridge::ResetVideoSurfacePreservingBounds(JNIEnv* env) {
++  SB_DCHECK(env);
++  return Java_BaseStarboardBridge_resetVideoSurfacePreservingBounds(
++      env, j_starboard_bridge_);
++}
++
+ void StarboardBridge::SetVideoSurfaceBounds(JNIEnv* env,
+                                             int x,
+                                             int y,
+@@ -461,19 +467,13 @@ void StarboardBridge::HideSplashScreen(JNIEnv* env) const {
    Java_BaseStarboardBridge_hideSplashScreen(env, j_starboard_bridge_);
  }
  
@@ -3925,7 +4072,7 @@ index 7a679a43879..636f84b1162 100644
  std::string StarboardBridge::GetVersion(JNIEnv* env) const {
    SB_CHECK(env);
    return ConvertJavaStringToUTF8(
-@@ -492,11 +486,6 @@ std::string StarboardBridge::GetBrandAndModel(JNIEnv* env) const {
+@@ -492,11 +492,6 @@ std::string StarboardBridge::GetBrandAndModel(JNIEnv* env) const {
        env, Java_BaseStarboardBridge_getBrandAndModel(env, j_starboard_bridge_));
  }
  
@@ -3937,7 +4084,7 @@ index 7a679a43879..636f84b1162 100644
  void StarboardBridge::EnterPIP(JNIEnv* env) const {
    SB_CHECK(env);
    Java_BaseStarboardBridge_enterPIP(env, j_starboard_bridge_);
-@@ -508,15 +497,6 @@ bool StarboardBridge::HasSystemFeature(JNIEnv* env, const char* feature_name) co
+@@ -508,15 +503,6 @@ bool StarboardBridge::HasSystemFeature(JNIEnv* env, const char* feature_name) co
        env, j_starboard_bridge_, ConvertUTF8ToJavaString(env, feature_name));
  }
  
@@ -4016,7 +4163,7 @@ index 3c6b954ffef..dfd00df05a8 100644
    ScopedJavaLocalRef<jobject> j_create_media_codec_bridge_result(
        Java_CreateMediaCodecBridgeResult_Constructor(env));
 diff --git a/starboard/android/shared/media_codec_video_decoder.cc b/starboard/android/shared/media_codec_video_decoder.cc
-index 99b78a71585..66413c31896 100644
+index 99b78a71585..06719dcffd7 100644
 --- a/starboard/android/shared/media_codec_video_decoder.cc
 +++ b/starboard/android/shared/media_codec_video_decoder.cc
 @@ -104,7 +104,7 @@ class VideoFrameImpl final : public VideoFrame {
@@ -4036,7 +4183,17 @@ index 99b78a71585..66413c31896 100644
            pipeline_config.experimental_features.GetBool(
                kMediaIgnoreStaleRenderedFramesAfterSeek)),
        enable_trivial_optimizations_(
-@@ -1140,8 +1141,17 @@ bool MediaCodecVideoDecoder::IsBufferDecodeOnly(
+@@ -826,7 +827,8 @@ Result<void> MediaCodecVideoDecoder::InitializeCodec(
+       if (surface_view_) {
+         j_output_surface = surface_view_.AsLocalRef(env);
+       } else {
+-        j_output_surface = AcquireVideoSurface();
++        j_output_surface = AcquireVideoSurface(
++            /*require_clean_surface=*/tunnel_mode_audio_session_id_.has_value());
+       }
+       if (j_output_surface) {
+         owns_video_surface_ = true;
+@@ -1140,8 +1142,17 @@ bool MediaCodecVideoDecoder::IsBufferDecodeOnly(
  }
  
  void MediaCodecVideoDecoder::TryToSignalPrerollForTunnelMode() {
@@ -4147,10 +4304,18 @@ index a6844811de8..97c5454645b 100644
        enable_tunnel_mode =
            force_tunnel_mode ||
 diff --git a/starboard/android/shared/starboard_bridge.h b/starboard/android/shared/starboard_bridge.h
-index 153496da90a..48f13c45914 100644
+index 153496da90a..b2811bfa7fa 100644
 --- a/starboard/android/shared/starboard_bridge.h
 +++ b/starboard/android/shared/starboard_bridge.h
-@@ -109,15 +109,12 @@ class StarboardBridge {
+@@ -87,6 +87,7 @@ class StarboardBridge {
+       JNIEnv* env);
+ 
+   void ResetVideoSurface(JNIEnv* env);
++  void ResetVideoSurfacePreservingBounds(JNIEnv* env);
+   void SetVideoSurfaceBounds(JNIEnv* env, int x, int y, int width, int height);
+ 
+   jni_zero::ScopedJavaLocalRef<jobject> GetAudioOutputManager(JNIEnv* env);
+@@ -109,15 +110,12 @@ class StarboardBridge {
  
    void HideSplashScreen(JNIEnv* env) const;
  
@@ -4221,6 +4386,191 @@ index 5dd407be3b2..dce8caa7ce1 100644
  
    std::mutex rendered_frames_mutex_;
    std::vector<int64_t> rendered_frames_on_tracker_thread_;  // microseconds
+diff --git a/starboard/android/shared/video_window.cc b/starboard/android/shared/video_window.cc
+index ef50a8a16dd..25e45af4b98 100644
+--- a/starboard/android/shared/video_window.cc
++++ b/starboard/android/shared/video_window.cc
+@@ -20,6 +20,9 @@
+ #include <android/native_window_jni.h>
+ #include <jni.h>
+ 
++#include <chrono>
++#include <condition_variable>
++#include <cstdint>
+ #include <mutex>
+ #include <vector>
+ 
+@@ -39,8 +42,9 @@ using jni_zero::JavaParamRef;
+ 
+ namespace {
+ 
+-// Global video surface pointer mutex.
++// Global video surface pointer mutex and condition variable.
+ SB_ONCE_INITIALIZE_FUNCTION(std::mutex, GetViewSurfaceMutex)
++SB_ONCE_INITIALIZE_FUNCTION(std::condition_variable, GetViewSurfaceCondVar)
+ 
+ jni_zero::ScopedJavaGlobalRef<jobject>& GetGlobalVideoSurface() {
+   static NoDestructor<jni_zero::ScopedJavaGlobalRef<jobject>> instance;
+@@ -51,6 +55,13 @@ jni_zero::ScopedJavaGlobalRef<jobject>& GetGlobalVideoSurface() {
+ ANativeWindow* g_native_video_window = nullptr;
+ // Global video surface pointer holder.
+ VideoSurfaceHolder* g_video_surface_holder = nullptr;
++// Tracks whether a non-tunneled MediaCodec or ClearNativeWindow() queued a
++// GraphicBuffer onto the current SurfaceView. On Android 12+ BLAST, attaching
++// a tunneled SIDEBAND stream to a layer with a leftover GraphicBuffer clamps
++// geomLayerBounds to that old buffer size (e.g. a 528x297 preview tile).
++bool g_video_surface_has_graphic_buffer = false;
++bool g_video_surface_reset_pending = false;
++uint64_t g_video_surface_generation = 0;
+ 
+ void ClearNativeWindow(void* raw_context) {
+   ANativeWindow* native_window = static_cast<ANativeWindow*>(raw_context);
+@@ -148,42 +159,79 @@ void ClearNativeWindow(void* raw_context) {
+ void JNI_VideoSurfaceView_OnVideoSurfaceChanged(
+     JNIEnv* env,
+     const JavaParamRef<jobject>& surface) {
+-  std::lock_guard lock(*GetViewSurfaceMutex());
+-  if (g_video_surface_holder) {
+-    g_video_surface_holder->OnSurfaceDestroyed();
+-    g_video_surface_holder = NULL;
+-  }
+-  GetGlobalVideoSurface().Reset();
+-  if (g_native_video_window) {
+-    ANativeWindow_release(g_native_video_window);
+-    g_native_video_window = NULL;
+-  }
+-  if (surface) {
+-    GetGlobalVideoSurface().Reset(env, surface);
+-    g_native_video_window = ANativeWindow_fromSurface(env, surface.obj());
++  {
++    std::lock_guard lock(*GetViewSurfaceMutex());
++    if (g_video_surface_holder) {
++      g_video_surface_holder->OnSurfaceDestroyed();
++      g_video_surface_holder = NULL;
++    }
++    GetGlobalVideoSurface().Reset();
++    if (g_native_video_window) {
++      ANativeWindow_release(g_native_video_window);
++      g_native_video_window = NULL;
++    }
++    g_video_surface_has_graphic_buffer = false;
++    if (surface) {
++      GetGlobalVideoSurface().Reset(env, surface);
++      g_native_video_window = ANativeWindow_fromSurface(env, surface.obj());
++      ++g_video_surface_generation;
++      g_video_surface_reset_pending = false;
++    }
+   }
++  GetViewSurfaceCondVar()->notify_all();
+ }
+ 
+ // static
+ bool VideoSurfaceHolder::IsVideoSurfaceAvailable() {
+   // We only consider video surface is available when there is a video
+-  // surface and it is not held by any decoder, i.e.
+-  // g_video_surface_holder is NULL.
++  // surface (or a reset swap is in flight) and it is not held by any decoder.
+   std::lock_guard lock(*GetViewSurfaceMutex());
+-  return !g_video_surface_holder && GetGlobalVideoSurface();
++  return !g_video_surface_holder &&
++         (static_cast<bool>(GetGlobalVideoSurface()) ||
++          g_video_surface_reset_pending);
+ }
+ 
+ jni_zero::ScopedJavaLocalRef<jobject>
+-VideoSurfaceHolder::AcquireVideoSurface() {
+-  std::lock_guard lock(*GetViewSurfaceMutex());
++VideoSurfaceHolder::AcquireVideoSurface(bool require_clean_surface) {
++  JNIEnv* env = jni_zero::AttachCurrentThread();
++  std::unique_lock lock(*GetViewSurfaceMutex());
+   if (g_video_surface_holder != NULL) {
+     return {};
+   }
+-  if (!GetGlobalVideoSurface()) {
++  if (require_clean_surface && g_video_surface_has_graphic_buffer &&
++      GetGlobalVideoSurface() && env) {
++    const uint64_t prev_generation = g_video_surface_generation;
++    g_video_surface_reset_pending = true;
++    lock.unlock();
++    SB_LOG(INFO) << "Resetting VideoSurfaceView before tunneled playback to "
++                    "clear leftover GraphicBuffer.";
++    StarboardBridge::GetInstance()->ResetVideoSurfacePreservingBounds(env);
++    lock.lock();
++    const bool ready = GetViewSurfaceCondVar()->wait_for(
++        lock, std::chrono::milliseconds(500), [prev_generation] {
++          return g_video_surface_generation != prev_generation &&
++                 static_cast<bool>(GetGlobalVideoSurface());
++        });
++    if (!ready) {
++      SB_LOG(WARNING)
++          << "Timed out waiting for clean VideoSurfaceView after reset.";
++      g_video_surface_reset_pending = false;
++    }
++  } else if (!GetGlobalVideoSurface() && g_video_surface_reset_pending) {
++    const bool ready = GetViewSurfaceCondVar()->wait_for(
++        lock, std::chrono::milliseconds(500),
++        [] { return static_cast<bool>(GetGlobalVideoSurface()); });
++    if (!ready) {
++      g_video_surface_reset_pending = false;
++    }
++  }
++  if (g_video_surface_holder != NULL || !GetGlobalVideoSurface()) {
+     return {};
+   }
++  if (!require_clean_surface) {
++    g_video_surface_has_graphic_buffer = true;
++  }
+   g_video_surface_holder = this;
+-  JNIEnv* env = jni_zero::AttachCurrentThread();
+   return jni_zero::ScopedJavaLocalRef<jobject>(env, GetGlobalVideoSurface());
+ }
+ 
+@@ -206,21 +254,22 @@ void VideoSurfaceHolder::CleanUpVideoSurface(
+   }
+ 
+   SB_CHECK(gpu_provider);
++  g_video_surface_has_graphic_buffer = true;
+   gpu_provider->gles_context_runner(gpu_provider, &ClearNativeWindow,
+                                     g_native_video_window);
+   SB_LOG(INFO) << "Video surface has been cleared.";
+ }
+ 
+ void VideoSurfaceHolder::ResetVideoSurface() {
+-  // Lock *GetViewSurfaceMutex() here, to avoid releasing g_native_video_window
+-  // during painting.
+-  std::lock_guard lock(*GetViewSurfaceMutex());
+-
+   JNIEnv* env = AttachCurrentThread();
+   if (!env) {
+     SB_LOG(INFO) << "Tried to reset video window when JNIEnv was null.";
+     return;
+   }
++  {
++    std::lock_guard lock(*GetViewSurfaceMutex());
++    g_video_surface_reset_pending = true;
++  }
+ 
+   StarboardBridge::GetInstance()->ResetVideoSurface(env);
+   SB_LOG(INFO) << "Video surface has been reset.";
+diff --git a/starboard/android/shared/video_window.h b/starboard/android/shared/video_window.h
+index f6e2cc7f8b2..202f9ae48ce 100644
+--- a/starboard/android/shared/video_window.h
++++ b/starboard/android/shared/video_window.h
+@@ -38,8 +38,12 @@ class VideoSurfaceHolder {
+   ~VideoSurfaceHolder() {}
+ 
+   // Returns the surface which video should be rendered. Surface cannot be
+-  // acquired before last holder release the surface.
+-  jni_zero::ScopedJavaLocalRef<jobject> AcquireVideoSurface();
++  // acquired before last holder release the surface. When
++  // |require_clean_surface| is true (e.g. for tunneled SIDEBAND playback),
++  // resets the VideoSurfaceView if a previous non-tunneled decoder or
++  // ClearNativeWindow() left a GraphicBuffer on the BLAST queue.
++  jni_zero::ScopedJavaLocalRef<jobject> AcquireVideoSurface(
++      bool require_clean_surface = false);
+ 
+   // Release the surface to make the surface available for other holder.
+   void ReleaseVideoSurface();
 diff --git a/third_party/blink/renderer/bindings/generated_in_modules.gni b/third_party/blink/renderer/bindings/generated_in_modules.gni
 index 9a52c06e56f..d4bade1b88a 100644
 --- a/third_party/blink/renderer/bindings/generated_in_modules.gni
@@ -4416,7 +4766,7 @@ index 00000000000..58e3fba6478
 +}
 diff --git a/third_party/blink/renderer/modules/cobalt/h5vcc_astryx_tube/h_5_vcc_astryx_tube.cc b/third_party/blink/renderer/modules/cobalt/h5vcc_astryx_tube/h_5_vcc_astryx_tube.cc
 new file mode 100644
-index 00000000000..59281bbebea
+index 00000000000..c16dd4f0e60
 --- /dev/null
 +++ b/third_party/blink/renderer/modules/cobalt/h5vcc_astryx_tube/h_5_vcc_astryx_tube.cc
 @@ -0,0 +1,191 @@
@@ -4506,7 +4856,7 @@ index 00000000000..59281bbebea
 +  auto* env = base::android::AttachCurrentThread();
 +  return String::FromUTF8(bridge->GetVersion(env));
 +#else
-+  return "1.0.9";
++  return "1.0.10";
 +#endif
 +}
 +

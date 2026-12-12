@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  Package ID: <code>com.astryxtv.tube</code> &nbsp;•&nbsp; Version: <code>1.0.9</code> &nbsp;•&nbsp; Target ABI: <code>armeabi-v7a</code>
+  Package ID: <code>com.astryxtv.tube</code> &nbsp;•&nbsp; Version: <code>1.0.10</code> &nbsp;•&nbsp; Target ABI: <code>armeabi-v7a</code>
 </p>
 
 ---
@@ -29,6 +29,7 @@ AstryxTube is a clean, rebranded, ground-up audited fork of [TizenTube Cobalt](h
 - **Hardware-Tuned for TCL Smart TV Pro (`mt5896`, ARM32, 2.4 GB RAM, Mali-G52, 4K@60Hz HDR10/DV):**
   - Raised Starboard cache directory budget (`24 MiB → 64 MiB`) and V8 compiled JS bytecode cache (`5 MiB → 12 MiB`) so YouTube TV's JS bundle stays compiled on disk across launches.
   - **Hybrid Resolution- & Route-Aware Playback (`<= 1440p` Non-Tunneled + `4K UHD` Hardware Sideband):** Uses fast non-tunneled `punch-out` on Android `< 14` for all `<= 1440p60` streams (`~0.4 s` instant forward/backward scrubbing with zero Android 12 `BUFFER_FLAG_DECODE_ONLY` spinner freeze and locked 60 fps via `KEY_PRIORITY = 0` + `KEY_OPERATING_RATE >= 60.0` + 4-frame preroll), while automatically engaging Bluetooth-aware `FEATURE_TunneledPlayback` (`C2SideBand`) for `4K UHD` (`>= 3840x2160`, bypassing MediaTek `C2BwManager` non-tunneled `BufferQueue` DRAM throttling for locked 4K60 HDR) and Android `14+`. Also includes atomic `seek_to_time_`, 2 s remote audio preroll cap (down from 10 s), and eager AV1 codec startup.
+  - **Clean SurfaceView Transitions & Layout Bounds:** Synchronously swaps `VideoSurfaceView` to a clean BLAST layer before attaching a 4K `SIDEBAND` tunnel stream after non-tunneled previews/videos (preventing Android 12 `SurfaceFlinger` from clamping 4K video to a leftover `528×297`/`720×405` buffer size), and fixes `CobaltActivity.setVideoSurfaceBounds()` margins (`TOP|LEFT`, `right/bottom=0`) and bounds-preservation across surface resets.
   - **120fps / 120Hz High Frame Rate & Live FPS Overlay:** Unlocks 120fps hardware decoding (`MediaCodecUtil` / `MediaCodecBridge`, `kMaxAcceptedOperatingRate = 120.0`, 16-frame decode buffer cache), enables Android TV high-refresh-rate `Display.Mode` selection (`CobaltActivity` / `DisplayUtil`), dynamic VSync & `0.1x` speed cadence in `VideoFrameReleaseTimeHelper`, `Surface.setFrameRate` hinting (`24/25/30/60/120`), and a zero-GPU-overhead live FPS HUD toggleable from Settings or the in-player gear menu.
   - **Realtime VDEC Scheduling:** Set `MediaFormat.KEY_PRIORITY = 0` unconditionally and floored `KEY_OPERATING_RATE` at `>= 60.0` so MediaTek VDEC never underclocks on 24/25/30 fps videos.
   - Explicit **BT.709 limited-range SDR color metadata** for unspecified HD/UHD VP9 streams on `c2.mtk.vp9.decoder` (prevents washed-out BT.601 fallback while preserving HDR10/HLG/BT.2020).
@@ -74,10 +75,10 @@ AstryxTube/
 ## Quick Start
 
 ### Install Prebuilt Release APK
-Download `AstryxTube-arm-v1.0.9.apk` from [GitHub Releases](https://github.com/BurbsKlopek/AstryxTube/releases/latest) and install over ADB:
+Download `AstryxTube-arm-v1.0.10.apk` from [GitHub Releases](https://github.com/BurbsKlopek/AstryxTube/releases/latest) and install over ADB:
 
 ```bash
-./scripts/deploy-tv.sh 192.168.1.200:5555 path/to/AstryxTube-arm-v1.0.9.apk
+./scripts/deploy-tv.sh 192.168.1.200:5555 path/to/AstryxTube-arm-v1.0.10.apk
 ```
 
 ### Build Userscript Only
