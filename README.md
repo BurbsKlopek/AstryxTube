@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  Package ID: <code>com.astryxtv.tube</code> &nbsp;•&nbsp; Version: <code>1.0.10</code> &nbsp;•&nbsp; Target ABI: <code>armeabi-v7a</code>
+  Package ID: <code>com.astryxtv.tube</code> &nbsp;•&nbsp; Version: <code>1.0.11</code> &nbsp;•&nbsp; Target ABI: <code>armeabi-v7a</code>
 </p>
 
 ---
@@ -75,10 +75,10 @@ AstryxTube/
 ## Quick Start
 
 ### Install Prebuilt Release APK
-Download `AstryxTube-arm-v1.0.10.apk` from [GitHub Releases](https://github.com/BurbsKlopek/AstryxTube/releases/latest) and install over ADB:
+Download `AstryxTube-arm-v1.0.11.apk` from [GitHub Releases](https://github.com/BurbsKlopek/AstryxTube/releases/latest) and install over ADB:
 
 ```bash
-./scripts/deploy-tv.sh 192.168.1.200:5555 path/to/AstryxTube-arm-v1.0.10.apk
+./scripts/deploy-tv.sh 192.168.1.200:5555 path/to/AstryxTube-arm-v1.0.11.apk
 ```
 
 ### Build Userscript Only
