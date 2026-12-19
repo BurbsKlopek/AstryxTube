@@ -6,9 +6,9 @@ import resolveCommand from '../utils/router.js';
 
 function getAppVersion() {
   try {
-    return window.h5vcc?.astryxtube?.GetVersion?.() || '1.0.12';
+    return window.h5vcc?.astryxtube?.GetVersion?.() || '1.0.13';
   } catch (_) {
-    return '1.0.12';
+    return '1.0.13';
   }
 }
 
@@ -187,6 +187,12 @@ export default function showAstryxSettings(update = false, parameters = null) {
         { name: 'Show Seconds', icon: 'TIMER', value: 'clockShowSeconds' },
         { name: 'Hide While Video is Playing', icon: 'EYE_OFF', value: 'clockHideWhenVideoPlaying' },
       ],
+    },
+    {
+      name: 'Glass Theme',
+      subtitle: 'Frosted glass for Settings & quick menus',
+      icon: 'SPARKLE',
+      value: 'enableGlassTheme',
     },
     {
       name: 'Show YouTube Shorts',

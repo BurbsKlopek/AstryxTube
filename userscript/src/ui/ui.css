@@ -70,3 +70,236 @@ div[idomkey="shadow"] {
   white-space: nowrap;
   text-shadow: 0 1px 3px rgba(0, 0, 0, 0.9);
 }
+
+/* Preserve line wrapping in semantic overlay headers (minified-class-safe). */
+ytlr-overlay-panel-header-renderer [idomkey="VgWPP"] {
+  white-space: pre-wrap !important;
+}
+
+/* ==========================================================================
+   Obsidian Liquid Glass Theme for Settings, Submenus, Quick Menus & Toasts
+   Zero backdrop-filter on continuous playback HUD (#astryxtube-fps / clock).
+   ========================================================================== */
+
+/* 1. Overlay backdrop scrim */
+html.at-glass-theme yt-unified-overlay-stage:has(ytlr-overlay-two-panel-renderer) > div:first-child {
+  background-color: rgba(4, 8, 18, 0.48) !important;
+}
+
+/* 2. Floating right-hand glass drawer panel (no border / box-sizing change to preserve content-box width) */
+html.at-glass-theme ytlr-overlay-two-panel-renderer ytlr-overlay-panel-renderer > ytlr-animated-overlay > div:last-of-type {
+  background-color: transparent !important;
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.14) 0%, rgba(255, 255, 255, 0.03) 16%, rgba(255, 255, 255, 0) 40%),
+    radial-gradient(115% 65% at 15% 0%, rgba(56, 189, 248, 0.16) 0%, rgba(168, 85, 247, 0.08) 42%, rgba(0, 0, 0, 0) 75%),
+    linear-gradient(165deg, rgba(16, 24, 44, 0.72) 0%, rgba(10, 15, 29, 0.80) 54%, rgba(7, 11, 22, 0.87) 100%) !important;
+  backdrop-filter: blur(26px) saturate(175%) !important;
+  -webkit-backdrop-filter: blur(26px) saturate(175%) !important;
+  border-radius: 1.5rem !important;
+  box-shadow:
+    inset 0 0 0 1.5px rgba(255, 255, 255, 0.22),
+    inset 0 1.5px 0 rgba(255, 255, 255, 0.36),
+    inset 0 -1px 0 rgba(56, 189, 248, 0.16),
+    0 24px 64px rgba(0, 0, 0, 0.62) !important;
+}
+
+/* 3. Drawer header & subtle glass divider */
+html.at-glass-theme ytlr-overlay-two-panel-renderer ytlr-overlay-panel-header-renderer {
+  border-bottom: 1px solid rgba(255, 255, 255, 0.14) !important;
+  margin-bottom: 0.9rem !important;
+  padding-bottom: 1.25rem !important;
+}
+
+html.at-glass-theme ytlr-overlay-two-panel-renderer ytlr-overlay-panel-header-renderer [idomkey="formatted-title"],
+html.at-glass-theme ytlr-overlay-two-panel-renderer ytlr-overlay-panel-header-renderer [idomkey="attributed-title"] {
+  color: #f8fbff !important;
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.45) !important;
+}
+
+html.at-glass-theme ytlr-overlay-two-panel-renderer ytlr-overlay-panel-header-renderer [idomkey="VgWPP"] {
+  color: rgba(186, 210, 238, 0.88) !important;
+}
+
+/* 4. Drawer menu item rows — resting frosted glass */
+html.at-glass-theme ytlr-overlay-two-panel-renderer ytlr-compact-link-renderer ytlr-button,
+html.at-glass-theme ytlr-overlay-two-panel-renderer ytlr-settings-action-pill-button yt-button-container,
+html.at-glass-theme ytlr-overlay-two-panel-renderer ytlr-overlay-panel-item-list-renderer ytlr-button-renderer ytlr-button,
+html.at-glass-theme ytlr-overlay-two-panel-renderer ytlr-overlay-panel-item-list-renderer ytlr-toggle-button-renderer ytlr-button,
+html.at-glass-theme ytlr-overlay-two-panel-renderer ytlr-compact-link-renderer > ytlr-menu-item:not(:has(ytlr-button)):not(:has(yt-button-container)) {
+  background-color: transparent !important;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.09) 0%, rgba(255, 255, 255, 0.035) 100%) !important;
+  border-radius: 0.9rem !important;
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.13),
+    inset 0 1px 0 rgba(255, 255, 255, 0.18) !important;
+  color: #eef4ff !important;
+}
+
+html.at-glass-theme ytlr-overlay-two-panel-renderer ytlr-compact-link-renderer yt-button-subtitle,
+html.at-glass-theme ytlr-overlay-two-panel-renderer ytlr-settings-action-pill-button yt-button-subtitle,
+html.at-glass-theme ytlr-overlay-two-panel-renderer ytlr-overlay-panel-item-list-renderer yt-button-subtitle,
+html.at-glass-theme ytlr-overlay-two-panel-renderer ytlr-compact-link-renderer > ytlr-menu-item [idomkey="MenuItemSublabel"] {
+  color: rgba(180, 202, 230, 0.86) !important;
+}
+
+/* 5. Drawer menu item rows — focused Liquid Glass pill (crisp white text/icons overriding YouTube #0f0f0f) */
+html.at-glass-theme ytlr-overlay-two-panel-renderer ytlr-compact-link-renderer ytlr-button.zylon-focus,
+html.at-glass-theme ytlr-overlay-two-panel-renderer ytlr-settings-action-pill-button yt-button-container.zylon-focus,
+html.at-glass-theme ytlr-overlay-two-panel-renderer ytlr-overlay-panel-item-list-renderer ytlr-button-renderer ytlr-button.zylon-focus,
+html.at-glass-theme ytlr-overlay-two-panel-renderer ytlr-overlay-panel-item-list-renderer ytlr-toggle-button-renderer ytlr-button.zylon-focus,
+html.at-glass-theme ytlr-overlay-two-panel-renderer ytlr-compact-link-renderer > ytlr-menu-item.zylon-focus:not(:has(ytlr-button)):not(:has(yt-button-container)) {
+  background-color: transparent !important;
+  background: linear-gradient(135deg, rgba(56, 189, 248, 0.36) 0%, rgba(129, 140, 248, 0.26) 100%) !important;
+  border-radius: 0.9rem !important;
+  box-shadow:
+    inset 0 0 0 2px rgba(125, 211, 252, 0.92),
+    inset 0 1px 0 rgba(255, 255, 255, 0.55),
+    0 0 18px rgba(56, 189, 248, 0.35),
+    0 6px 18px rgba(0, 0, 0, 0.35) !important;
+  color: #ffffff !important;
+}
+
+html.at-glass-theme ytlr-overlay-two-panel-renderer ytlr-compact-link-renderer ytlr-button.zylon-focus *,
+html.at-glass-theme ytlr-overlay-two-panel-renderer ytlr-settings-action-pill-button yt-button-container.zylon-focus *,
+html.at-glass-theme ytlr-overlay-two-panel-renderer ytlr-overlay-panel-item-list-renderer ytlr-button-renderer ytlr-button.zylon-focus *,
+html.at-glass-theme ytlr-overlay-two-panel-renderer ytlr-overlay-panel-item-list-renderer ytlr-toggle-button-renderer ytlr-button.zylon-focus *,
+html.at-glass-theme ytlr-overlay-two-panel-renderer ytlr-compact-link-renderer > ytlr-menu-item.zylon-focus:not(:has(ytlr-button)):not(:has(yt-button-container)) * {
+  color: #ffffff !important;
+}
+
+html.at-glass-theme ytlr-overlay-two-panel-renderer ytlr-compact-link-renderer ytlr-button.zylon-focus yt-button-subtitle,
+html.at-glass-theme ytlr-overlay-two-panel-renderer ytlr-compact-link-renderer ytlr-button.zylon-focus yt-button-subtitle *,
+html.at-glass-theme ytlr-overlay-two-panel-renderer ytlr-settings-action-pill-button yt-button-container.zylon-focus yt-button-subtitle,
+html.at-glass-theme ytlr-overlay-two-panel-renderer ytlr-settings-action-pill-button yt-button-container.zylon-focus yt-button-subtitle *,
+html.at-glass-theme ytlr-overlay-two-panel-renderer ytlr-overlay-panel-item-list-renderer ytlr-button-renderer ytlr-button.zylon-focus yt-button-subtitle,
+html.at-glass-theme ytlr-overlay-two-panel-renderer ytlr-overlay-panel-item-list-renderer ytlr-toggle-button-renderer ytlr-button.zylon-focus yt-button-subtitle,
+html.at-glass-theme ytlr-overlay-two-panel-renderer ytlr-compact-link-renderer > ytlr-menu-item.zylon-focus [idomkey="MenuItemSublabel"],
+html.at-glass-theme ytlr-overlay-two-panel-renderer ytlr-compact-link-renderer > ytlr-menu-item.zylon-focus [idomkey="MenuItemSublabel"] * {
+  color: rgba(224, 242, 254, 0.92) !important;
+}
+
+/* 6. Floating circular Back button */
+html.at-glass-theme ytlr-overlay-two-panel-renderer > div > ytlr-button-renderer ytlr-button {
+  background-color: transparent !important;
+  background: rgba(16, 24, 44, 0.70) !important;
+  backdrop-filter: blur(18px) saturate(160%) !important;
+  -webkit-backdrop-filter: blur(18px) saturate(160%) !important;
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.24),
+    inset 0 1px 0 rgba(255, 255, 255, 0.30),
+    0 8px 24px rgba(0, 0, 0, 0.45) !important;
+  color: #eef4ff !important;
+}
+
+html.at-glass-theme ytlr-overlay-two-panel-renderer > div > ytlr-button-renderer ytlr-button.zylon-focus {
+  background-color: transparent !important;
+  background: linear-gradient(135deg, rgba(56, 189, 248, 0.48), rgba(129, 140, 248, 0.34)) !important;
+  box-shadow:
+    inset 0 0 0 2px rgba(125, 211, 252, 0.95),
+    0 0 18px rgba(56, 189, 248, 0.42) !important;
+  color: #ffffff !important;
+}
+
+html.at-glass-theme ytlr-overlay-two-panel-renderer > div > ytlr-button-renderer ytlr-button.zylon-focus * {
+  color: #ffffff !important;
+}
+
+/* 7. Overlay dividers */
+html.at-glass-theme ytlr-overlay-two-panel-renderer ytlr-divider-renderer {
+  background-color: rgba(255, 255, 255, 0.14) !important;
+}
+
+/* 8. Native YouTube TV Settings tab */
+html.at-glass-theme ytlr-two-column-renderer:has(ytlr-settings-pane-renderer, ytlr-setting-action-renderer, ytlr-setting-boolean-renderer, ytlr-setting-single-option-menu-renderer, ytlr-setting-read-only-item-renderer) ytlr-overlay-panel-item-list-renderer {
+  background-color: transparent !important;
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.08) 0%, rgba(255, 255, 255, 0) 40%),
+    linear-gradient(165deg, rgba(16, 24, 44, 0.62) 0%, rgba(9, 14, 27, 0.72) 100%) !important;
+  border-radius: 1.25rem !important;
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.15),
+    inset 0 1px 0 rgba(255, 255, 255, 0.22) !important;
+}
+
+html.at-glass-theme ytlr-settings-pane-renderer yt-button-container,
+html.at-glass-theme ytlr-setting-action-renderer yt-button-container,
+html.at-glass-theme ytlr-setting-boolean-renderer yt-button-container,
+html.at-glass-theme ytlr-setting-single-option-menu-renderer yt-button-container,
+html.at-glass-theme ytlr-settings-toggle-button yt-button-container,
+html.at-glass-theme ytlr-settings-action-pill-button yt-button-container,
+html.at-glass-theme ytlr-two-column-renderer:has(ytlr-settings-pane-renderer, ytlr-setting-action-renderer, ytlr-setting-boolean-renderer, ytlr-setting-single-option-menu-renderer, ytlr-setting-read-only-item-renderer) ytlr-compact-link-renderer ytlr-button {
+  background-color: transparent !important;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.09) 0%, rgba(255, 255, 255, 0.035) 100%) !important;
+  border-radius: 0.9rem !important;
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.13),
+    inset 0 1px 0 rgba(255, 255, 255, 0.18) !important;
+  color: #eef4ff !important;
+}
+
+html.at-glass-theme ytlr-settings-pane-renderer yt-button-container.zylon-focus,
+html.at-glass-theme ytlr-setting-action-renderer yt-button-container.zylon-focus,
+html.at-glass-theme ytlr-setting-boolean-renderer yt-button-container.zylon-focus,
+html.at-glass-theme ytlr-setting-single-option-menu-renderer yt-button-container.zylon-focus,
+html.at-glass-theme ytlr-settings-toggle-button yt-button-container.zylon-focus,
+html.at-glass-theme ytlr-settings-action-pill-button yt-button-container.zylon-focus,
+html.at-glass-theme ytlr-two-column-renderer:has(ytlr-settings-pane-renderer, ytlr-setting-action-renderer, ytlr-setting-boolean-renderer, ytlr-setting-single-option-menu-renderer, ytlr-setting-read-only-item-renderer) ytlr-compact-link-renderer ytlr-button.zylon-focus,
+html.at-glass-theme ytlr-tv-secondary-nav-renderer:has(ytlr-settings-pane-renderer, ytlr-setting-action-renderer, ytlr-setting-boolean-renderer, ytlr-setting-single-option-menu-renderer, ytlr-setting-read-only-item-renderer) ytlr-tab-renderer ytlr-button.zylon-focus,
+html.at-glass-theme ytlr-tv-secondary-nav-renderer:has(ytlr-settings-pane-renderer, ytlr-setting-action-renderer, ytlr-setting-boolean-renderer, ytlr-setting-single-option-menu-renderer, ytlr-setting-read-only-item-renderer) ytlr-tab-renderer yt-button-container.zylon-focus {
+  background-color: transparent !important;
+  background: linear-gradient(135deg, rgba(56, 189, 248, 0.36) 0%, rgba(129, 140, 248, 0.26) 100%) !important;
+  border-radius: 0.9rem !important;
+  box-shadow:
+    inset 0 0 0 2px rgba(125, 211, 252, 0.92),
+    inset 0 1px 0 rgba(255, 255, 255, 0.55),
+    0 0 18px rgba(56, 189, 248, 0.35),
+    0 6px 18px rgba(0, 0, 0, 0.35) !important;
+  color: #ffffff !important;
+}
+
+html.at-glass-theme ytlr-settings-pane-renderer yt-button-container.zylon-focus *,
+html.at-glass-theme ytlr-setting-action-renderer yt-button-container.zylon-focus *,
+html.at-glass-theme ytlr-setting-boolean-renderer yt-button-container.zylon-focus *,
+html.at-glass-theme ytlr-setting-single-option-menu-renderer yt-button-container.zylon-focus *,
+html.at-glass-theme ytlr-settings-toggle-button yt-button-container.zylon-focus *,
+html.at-glass-theme ytlr-settings-action-pill-button yt-button-container.zylon-focus *,
+html.at-glass-theme ytlr-two-column-renderer:has(ytlr-settings-pane-renderer, ytlr-setting-action-renderer, ytlr-setting-boolean-renderer, ytlr-setting-single-option-menu-renderer, ytlr-setting-read-only-item-renderer) ytlr-compact-link-renderer ytlr-button.zylon-focus *,
+html.at-glass-theme ytlr-tv-secondary-nav-renderer:has(ytlr-settings-pane-renderer, ytlr-setting-action-renderer, ytlr-setting-boolean-renderer, ytlr-setting-single-option-menu-renderer, ytlr-setting-read-only-item-renderer) ytlr-tab-renderer ytlr-button.zylon-focus *,
+html.at-glass-theme ytlr-tv-secondary-nav-renderer:has(ytlr-settings-pane-renderer, ytlr-setting-action-renderer, ytlr-setting-boolean-renderer, ytlr-setting-single-option-menu-renderer, ytlr-setting-read-only-item-renderer) ytlr-tab-renderer yt-button-container.zylon-focus * {
+  color: #ffffff !important;
+}
+
+html.at-glass-theme ytlr-settings-pane-renderer yt-button-container.zylon-focus yt-button-subtitle,
+html.at-glass-theme ytlr-setting-action-renderer yt-button-container.zylon-focus yt-button-subtitle,
+html.at-glass-theme ytlr-setting-boolean-renderer yt-button-container.zylon-focus yt-button-subtitle,
+html.at-glass-theme ytlr-setting-single-option-menu-renderer yt-button-container.zylon-focus yt-button-subtitle,
+html.at-glass-theme ytlr-settings-toggle-button yt-button-container.zylon-focus yt-button-subtitle,
+html.at-glass-theme ytlr-settings-action-pill-button yt-button-container.zylon-focus yt-button-subtitle,
+html.at-glass-theme ytlr-two-column-renderer:has(ytlr-settings-pane-renderer, ytlr-setting-action-renderer, ytlr-setting-boolean-renderer, ytlr-setting-single-option-menu-renderer, ytlr-setting-read-only-item-renderer) ytlr-compact-link-renderer ytlr-button.zylon-focus yt-button-subtitle {
+  color: rgba(224, 242, 254, 0.92) !important;
+}
+
+/* 9. Overlay toast pills */
+html.at-glass-theme yt-overlay-toast-renderer {
+  background-color: transparent !important;
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.14) 0%, rgba(255, 255, 255, 0) 45%),
+    linear-gradient(145deg, rgba(18, 28, 50, 0.80) 0%, rgba(9, 14, 27, 0.88) 100%) !important;
+  backdrop-filter: blur(20px) saturate(165%) !important;
+  -webkit-backdrop-filter: blur(20px) saturate(165%) !important;
+  border-radius: 1rem !important;
+  box-shadow:
+    inset 0 0 0 1.25px rgba(125, 211, 252, 0.36),
+    inset 0 1px 0 rgba(255, 255, 255, 0.32),
+    0 14px 36px rgba(0, 0, 0, 0.58) !important;
+}
+
+html.at-glass-theme yt-overlay-toast-renderer [idomkey="qpb8we"],
+html.at-glass-theme yt-overlay-toast-renderer yt-formatted-string:first-of-type {
+  color: #f8fbff !important;
+}
+
+html.at-glass-theme yt-overlay-toast-renderer [idomkey="d1zuxc"],
+html.at-glass-theme yt-overlay-toast-renderer yt-formatted-string:nth-of-type(2) {
+  color: rgba(186, 214, 242, 0.90) !important;
+}

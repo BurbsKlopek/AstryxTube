@@ -4,6 +4,7 @@ import showAstryxSettings from './settings.js';
 import { patchResolveCommand } from '../resolveCommand.js';
 import { rebindYttvJson } from '../features/adblock.js';
 import { findRouterHost } from '../utils/router.js';
+import { configChangeEmitter, configRead } from '../config.js';
 
 const DIGIT_KEYS = {
   48: 0, 49: 1, 50: 2, 51: 3, 52: 4,
@@ -29,10 +30,23 @@ function isTextInputFocused() {
   return Boolean(document.querySelector('ytlr-search-text-box .zylon-focus'));
 }
 
+function syncGlassTheme() {
+  const enabled = Boolean(configRead('enableGlassTheme'));
+  document.documentElement?.classList.toggle('at-glass-theme', enabled);
+  document.body?.classList.toggle('at-glass-theme', enabled);
+}
+
+configChangeEmitter.addListener((key) => {
+  if (key === 'enableGlassTheme') syncGlassTheme();
+});
+
+syncGlassTheme();
+
 let uiInitialized = false;
 function initUI() {
   if (uiInitialized) return;
   uiInitialized = true;
+  syncGlassTheme();
   injectCss();
   rebindYttvJson();
   patchResolveCommand();

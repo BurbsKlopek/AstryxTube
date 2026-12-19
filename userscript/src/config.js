@@ -27,6 +27,7 @@ const defaultConfig = Object.freeze({
   videoSpeed: 1,
   speedSettingsIncrement: 0.25,
   enableShorts: true,
+  enableGlassTheme: true,
   enableFpsOverlay: false,
   enable120Fps: true,
   enableClock: false,

@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  Package ID: <code>com.astryxtv.tube</code> &nbsp;•&nbsp; Version: <code>1.0.12</code> &nbsp;•&nbsp; Target ABI: <code>armeabi-v7a</code>
+  Package ID: <code>com.astryxtv.tube</code> &nbsp;•&nbsp; Version: <code>1.0.13</code> &nbsp;•&nbsp; Target ABI: <code>armeabi-v7a</code>
 </p>
 
 ---
@@ -25,6 +25,7 @@ AstryxTube is a clean, rebranded, ground-up audited fork of [TizenTube Cobalt](h
   - **DeArrow** (clickbait title & optional thumbnail replacement with 200-entry LRU cache & playback-aware throttled fetch queue)
   - **Video Player** (Preferred Quality, Hardware Codec selector — AV1 / VP9 / H.264, Live FPS Overlay toggle, 120fps High Frame Rate support, Playback Speed & step increment)
   - **Clock** (Enable on-screen clock, quick toggle in the in-player settings menu, 12-hour format, show seconds, hide while video is playing)
+  - **Glass Theme** (enabled by default — frosted Obsidian Liquid Glass styling for Settings, submenus, in-player quick menus, and toasts, with zero blur overhead during unobstructed playback)
   - **Show YouTube Shorts** toggle
 - **Hardware-Tuned for TCL Smart TV Pro (`mt5896`, ARM32, 2.4 GB RAM, Mali-G52, 4K@60Hz HDR10/DV):**
   - Raised Starboard cache directory budget (`24 MiB → 64 MiB`) and V8 compiled JS bytecode cache (`5 MiB → 12 MiB`) so YouTube TV's JS bundle stays compiled on disk across launches.
@@ -75,10 +76,10 @@ AstryxTube/
 ## Quick Start
 
 ### Install Prebuilt Release APK
-Download `AstryxTube-arm-v1.0.12.apk` from [GitHub Releases](https://github.com/BurbsKlopek/AstryxTube/releases/latest) and install over ADB:
+Download `AstryxTube-arm-v1.0.13.apk` from [GitHub Releases](https://github.com/BurbsKlopek/AstryxTube/releases/latest) and install over ADB:
 
 ```bash
-./scripts/deploy-tv.sh 192.168.1.200:5555 path/to/AstryxTube-arm-v1.0.12.apk
+./scripts/deploy-tv.sh 192.168.1.200:5555 path/to/AstryxTube-arm-v1.0.13.apk
 ```
 
 ### Build Userscript Only
