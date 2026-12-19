@@ -1,5 +1,5 @@
 diff --git a/cobalt/android/BUILD.gn b/cobalt/android/BUILD.gn
-index a78eda338b1..6a6e03a31df 100644
+index a78eda338b1..4e0e8f1cc0f 100644
 --- a/cobalt/android/BUILD.gn
 +++ b/cobalt/android/BUILD.gn
 @@ -5,6 +5,15 @@ import("//cobalt/build/configs/cobalt.gni")
@@ -27,7 +27,16 @@ index a78eda338b1..6a6e03a31df 100644
      "build_type=$build_type",
    ]
  }
-@@ -349,7 +358,7 @@ shared_library_with_jni("libchrobalt") {
+@@ -150,6 +159,8 @@ android_library("cobalt_main_java") {
+   sources = [
+     "apk/app/src/main/java/dev/cobalt/coat/AdvertisingId.java",
+     "apk/app/src/main/java/dev/cobalt/coat/AppEventBridge.java",
++    "apk/app/src/main/java/dev/cobalt/coat/AstryxTubeUpdateReceiver.java",
++    "apk/app/src/main/java/dev/cobalt/coat/AstryxTubeUpdater.java",
+     "apk/app/src/main/java/dev/cobalt/coat/AudioPermissionRequester.java",
+     "apk/app/src/main/java/dev/cobalt/coat/BaseCobaltActivity.java",
+     "apk/app/src/main/java/dev/cobalt/coat/BaseStarboardBridge.java",
+@@ -349,7 +360,7 @@ shared_library_with_jni("libchrobalt") {
  }
  
  android_apk("cobalt_apk") {
@@ -36,7 +45,7 @@ index a78eda338b1..6a6e03a31df 100644
    android_manifest = cobalt_manifest
    android_manifest_dep = ":cobalt_manifest"
    deps = [
-@@ -368,11 +377,11 @@ android_apk("cobalt_apk") {
+@@ -368,11 +379,11 @@ android_apk("cobalt_apk") {
    shared_libraries = [ ":libchrobalt" ]
    srcjar_deps = [ ":libchrobalt__jni_registration" ]
    include_size_info = is_official_build
@@ -460,7 +469,7 @@ index 1f528f3a490..083cf65bc11 100644
  
    public long getAppStartTimestamp() {
 diff --git a/cobalt/android/apk/app/src/main/java/dev/cobalt/coat/BaseStarboardBridge.java b/cobalt/android/apk/app/src/main/java/dev/cobalt/coat/BaseStarboardBridge.java
-index 3214b7b6f28..018ba0314f8 100644
+index 3214b7b6f28..be0aa8cc22b 100644
 --- a/cobalt/android/apk/app/src/main/java/dev/cobalt/coat/BaseStarboardBridge.java
 +++ b/cobalt/android/apk/app/src/main/java/dev/cobalt/coat/BaseStarboardBridge.java
 @@ -21,7 +21,6 @@ import static dev.cobalt.util.Log.TAG;
@@ -487,7 +496,7 @@ index 3214b7b6f28..018ba0314f8 100644
    @SuppressWarnings("unused")
    @CalledByNative
    public void setVideoSurfaceBounds(final int x, final int y, final int width, final int height) {
-@@ -1035,160 +1043,69 @@ public class BaseStarboardBridge {
+@@ -1035,158 +1043,75 @@ public class BaseStarboardBridge {
      }
    }
  
@@ -573,16 +582,14 @@ index 3214b7b6f28..018ba0314f8 100644
    @CalledByNative
 -  protected void setFrameRate(float frameRate) {
 -    if (Build.VERSION.SDK_INT < 30) {
-+  protected void enterPIP() {
-+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
-       return;
-     }
+-      return;
+-    }
 -
++  protected void openUpdater() {
      Activity activity = mActivityHolder.get();
 -    if (activity == null) {
-+    if (activity == null || activity.isFinishing() || activity.isDestroyed()) {
-       return;
-     }
+-      return;
+-    }
 -
 -    Display defaultDisplay = activity.getWindowManager().getDefaultDisplay();
 -    DisplayManager displayManager =
@@ -618,13 +625,13 @@ index 3214b7b6f28..018ba0314f8 100644
 -      } else if (Build.VERSION.SDK_INT >= 31) {
 -        ((CobaltActivity) activity).setFrameRate(frameRate, strategy);
 -      }
-+    if (!activity.getPackageManager().hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)) {
-+      return;
++    if (activity != null && !activity.isFinishing() && !activity.isDestroyed()) {
++      AstryxTubeUpdater.openUpdaterDialog(activity);
      }
--  }
--
--  @CalledByNative
--  protected void enterPIP() {
+   }
+ 
+   @CalledByNative
+   protected void enterPIP() {
 -    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
 -      Activity activity = mActivityHolder.get();
 -      if (activity.getPackageManager().hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)) {
@@ -633,11 +640,36 @@ index 3214b7b6f28..018ba0314f8 100644
 -                    .setAspectRatio(aspectRatio)
 -                    .build();
 -            Boolean result = activity.enterPictureInPictureMode(params);
-+    activity.runOnUiThread(() -> {
+-      }
++    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
++      return;
+     }
+-  }
+-
+-  @CalledByNative
+-  protected boolean hasSystemFeature(String featureName) {
+-    return mAppContext.getPackageManager().hasSystemFeature(featureName);
+-  }
+-
+-  @CalledByNative
+-  protected void showAlertDialog(String title, String message) {
+     Activity activity = mActivityHolder.get();
+-    if (activity == null) return;
++    if (activity == null || activity.isFinishing() || activity.isDestroyed()) {
++      return;
++    }
++    if (!activity.getPackageManager().hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)) {
++      return;
++    }
+     activity.runOnUiThread(() -> {
+-      new AlertDialog.Builder(activity)
+-          .setTitle(title)
+-          .setMessage(message)
+-          .setPositiveButton(android.R.string.ok, null)
+-          .show();
 +      if (activity.isFinishing() || activity.isDestroyed()) {
 +        return;
-       }
--    }
++      }
 +      try {
 +        PictureInPictureParams params =
 +            new PictureInPictureParams.Builder().setAspectRatio(new Rational(16, 9)).build();
@@ -645,39 +677,22 @@ index 3214b7b6f28..018ba0314f8 100644
 +      } catch (IllegalStateException e) {
 +        Log.w(TAG, "Failed to enter PiP: " + e.getMessage());
 +      }
-+    });
+     });
    }
  
-   @CalledByNative
-   protected boolean hasSystemFeature(String featureName) {
-+    if (featureName == null || featureName.isEmpty()) {
-+      return false;
-+    }
-     return mAppContext.getPackageManager().hasSystemFeature(featureName);
-   }
- 
--  @CalledByNative
--  protected void showAlertDialog(String title, String message) {
--    Activity activity = mActivityHolder.get();
--    if (activity == null) return;
--    activity.runOnUiThread(() -> {
--      new AlertDialog.Builder(activity)
--          .setTitle(title)
--          .setMessage(message)
--          .setPositiveButton(android.R.string.ok, null)
--          .show();
--    });
--  }
--
 -  private static boolean isMultiple(float refreshRate, float fps, float tolerance) {
 -    float ratio = refreshRate / fps;
 -    float nearestInt = Math.round(ratio);
 -    return Math.abs(ratio - nearestInt) < (tolerance / fps);
--  }
--
++  @CalledByNative
++  protected boolean hasSystemFeature(String featureName) {
++    if (featureName == null || featureName.isEmpty()) {
++      return false;
++    }
++    return mAppContext.getPackageManager().hasSystemFeature(featureName);
+   }
+ 
    /** A wrapper of the android.util.Size class to be used by JNI. */
-   public static class Size {
-     private final int mWidth;
 diff --git a/cobalt/android/apk/app/src/main/java/dev/cobalt/coat/CobaltActivity.java b/cobalt/android/apk/app/src/main/java/dev/cobalt/coat/CobaltActivity.java
 index 381ed1b693b..24ff265ac5d 100644
 --- a/cobalt/android/apk/app/src/main/java/dev/cobalt/coat/CobaltActivity.java
@@ -3804,20 +3819,8 @@ index f9ac0500615..7818b13d3fe 100644
      "java/res/values/strings.xml",
      "java/res/values/styles.xml",
      "java/res/xml/file_paths.xml",
-diff --git a/cobalt/shell/android/java/res/values/colors.xml b/cobalt/shell/android/java/res/values/colors.xml
-index 78730e35d02..7350f7a682d 100644
---- a/cobalt/shell/android/java/res/values/colors.xml
-+++ b/cobalt/shell/android/java/res/values/colors.xml
-@@ -16,6 +16,6 @@
- -->
- 
- <resources>
--  <color name="cobalt_gray">#0f0f0f</color>
-+  <color name="cobalt_gray">#0B0D1F</color>
-   <color name="primary">@color/cobalt_gray</color>
- </resources>
 diff --git a/cobalt/shell/android/shell_apk/AndroidManifest.xml.jinja2 b/cobalt/shell/android/shell_apk/AndroidManifest.xml.jinja2
-index a3191cc5485..4361c66acb8 100644
+index a3191cc5485..80f569f920c 100644
 --- a/cobalt/shell/android/shell_apk/AndroidManifest.xml.jinja2
 +++ b/cobalt/shell/android/shell_apk/AndroidManifest.xml.jinja2
 @@ -1,21 +1,5 @@
@@ -3843,7 +3846,7 @@ index a3191cc5485..4361c66acb8 100644
  <manifest xmlns:android="http://schemas.android.com/apk/res/android"
      xmlns:tools="http://schemas.android.com/tools"
      package="{{ manifest_package }}">
-@@ -25,44 +9,30 @@
+@@ -25,44 +9,31 @@
      <uses-feature android:name="android.hardware.touchscreen" android:required="false"/>
      <uses-feature android:glEsVersion="0x00020000" android:required="true"/>
  
@@ -3851,6 +3854,7 @@ index a3191cc5485..4361c66acb8 100644
      <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
 -    <uses-permission android:name="android.permission.CAMERA"/>
      <uses-permission android:name="android.permission.INTERNET"/>
++    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
      <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS"/>
      <uses-permission android:name="android.permission.RECORD_AUDIO"/>
 -    <uses-permission android:name="android.permission.VIBRATE"/>
@@ -3894,7 +3898,7 @@ index a3191cc5485..4361c66acb8 100644
          {% block main_activity %}
          <activity android:name="dev.cobalt.app.MainActivity"
                    android:launchMode="singleTask"
-@@ -75,9 +45,9 @@
+@@ -75,9 +46,9 @@
              <meta-data android:name="cobalt.ENABLE_SPLASH_SCREEN" android:value="true"/>
              <meta-data android:name="com.google.android.tv.pip.category" android:value="communication" />
              <meta-data android:name="cobalt.EVERGREEN_LITE" android:value="false"/>
@@ -3906,7 +3910,7 @@ index a3191cc5485..4361c66acb8 100644
              <meta-data android:name="android.app.lib_name" android:value="cobalt"/>
              <intent-filter>
                <action android:name="android.intent.action.MAIN"/>
-@@ -87,7 +57,6 @@
+@@ -87,7 +58,6 @@
              </intent-filter>
              <intent-filter>
                <action android:name="android.intent.action.VIEW"/>
@@ -3914,7 +3918,7 @@ index a3191cc5485..4361c66acb8 100644
                <category android:name="android.intent.category.DEFAULT"/>
                <category android:name="android.intent.category.BROWSABLE"/>
                <data android:scheme="http"/>
-@@ -95,9 +64,21 @@
+@@ -95,9 +65,21 @@
                <data android:host="youtube.com"/>
                <data android:host="www.youtube.com"/>
                <data android:host="m.youtube.com"/>
@@ -3936,7 +3940,7 @@ index a3191cc5485..4361c66acb8 100644
          </activity>
          {% endblock %}
  
-@@ -110,11 +91,6 @@
+@@ -110,11 +92,6 @@
                    android:supportsPictureInPicture="true">
          </activity>
  
@@ -3948,7 +3952,7 @@ index a3191cc5485..4361c66acb8 100644
          {% set num_sandboxed_services = 40 %}
          <meta-data android:name="org.chromium.content.browser.NUM_SANDBOXED_SERVICES"
                     android:value="{{ num_sandboxed_services }}"/>
-@@ -143,8 +119,6 @@
+@@ -143,8 +120,6 @@
          <service android:name="org.chromium.content_shell_apk.ChildProcessLauncherTestHelperService"
              android:process=":ChildProcessLauncherHelper" />
  
@@ -3957,7 +3961,7 @@ index a3191cc5485..4361c66acb8 100644
          {% set num_test_services = 2 %}
          <meta-data android:name="org.chromium.content.browser.NUM_TEST_SERVICES"
                     android:value="{{ num_test_services }}"/>
-@@ -156,17 +130,7 @@
+@@ -156,17 +131,11 @@
          {% endfor %}
          {% block extra_application_definitions_for_test %}
          {% endblock %}
@@ -3972,6 +3976,10 @@ index a3191cc5485..4361c66acb8 100644
 -        </provider>
  
 -        <!-- Disables at startup init of Emoji2. See http://crbug.com/1205141 -->
++        <receiver
++            android:name="dev.cobalt.coat.AstryxTubeUpdateReceiver"
++            android:exported="false"/>
++
          <provider
              android:name="androidx.startup.InitializationProvider"
              android:authorities="${applicationId}.androidx-startup"
@@ -4035,7 +4043,7 @@ index fb15a6c1bbc..3b382d22075 100644
  // When enabled, Cobalt uses AndroidOverlay for SbPlayer, otherwise it uses VideoSurfaceView.
  BASE_FEATURE(kCobaltUsingAndroidOverlay,
 diff --git a/starboard/android/shared/base_starboard_bridge.cc b/starboard/android/shared/base_starboard_bridge.cc
-index 7a679a43879..5de57c24b9f 100644
+index 7a679a43879..ef4ae6d944e 100644
 --- a/starboard/android/shared/base_starboard_bridge.cc
 +++ b/starboard/android/shared/base_starboard_bridge.cc
 @@ -386,6 +386,12 @@ void StarboardBridge::ResetVideoSurface(JNIEnv* env) {
@@ -4072,19 +4080,26 @@ index 7a679a43879..5de57c24b9f 100644
  std::string StarboardBridge::GetVersion(JNIEnv* env) const {
    SB_CHECK(env);
    return ConvertJavaStringToUTF8(
-@@ -492,11 +492,6 @@ std::string StarboardBridge::GetBrandAndModel(JNIEnv* env) const {
+@@ -492,14 +492,14 @@ std::string StarboardBridge::GetBrandAndModel(JNIEnv* env) const {
        env, Java_BaseStarboardBridge_getBrandAndModel(env, j_starboard_bridge_));
  }
  
 -void StarboardBridge::SetFrameRate(JNIEnv* env, float frame_rate) const {
--  SB_CHECK(env);
--  Java_BaseStarboardBridge_setFrameRate(env, j_starboard_bridge_, frame_rate);
--}
--
- void StarboardBridge::EnterPIP(JNIEnv* env) const {
++void StarboardBridge::EnterPIP(JNIEnv* env) const {
    SB_CHECK(env);
-   Java_BaseStarboardBridge_enterPIP(env, j_starboard_bridge_);
-@@ -508,15 +503,6 @@ bool StarboardBridge::HasSystemFeature(JNIEnv* env, const char* feature_name) co
+-  Java_BaseStarboardBridge_setFrameRate(env, j_starboard_bridge_, frame_rate);
++  Java_BaseStarboardBridge_enterPIP(env, j_starboard_bridge_);
+ }
+ 
+-void StarboardBridge::EnterPIP(JNIEnv* env) const {
++void StarboardBridge::OpenUpdater(JNIEnv* env) const {
+   SB_CHECK(env);
+-  Java_BaseStarboardBridge_enterPIP(env, j_starboard_bridge_);
++  Java_BaseStarboardBridge_openUpdater(env, j_starboard_bridge_);
+ }
+ 
+ bool StarboardBridge::HasSystemFeature(JNIEnv* env, const char* feature_name) const {
+@@ -508,15 +508,6 @@ bool StarboardBridge::HasSystemFeature(JNIEnv* env, const char* feature_name) co
        env, j_starboard_bridge_, ConvertUTF8ToJavaString(env, feature_name));
  }
  
@@ -4304,7 +4319,7 @@ index a6844811de8..97c5454645b 100644
        enable_tunnel_mode =
            force_tunnel_mode ||
 diff --git a/starboard/android/shared/starboard_bridge.h b/starboard/android/shared/starboard_bridge.h
-index 153496da90a..b2811bfa7fa 100644
+index 153496da90a..0965ee4e79d 100644
 --- a/starboard/android/shared/starboard_bridge.h
 +++ b/starboard/android/shared/starboard_bridge.h
 @@ -87,6 +87,7 @@ class StarboardBridge {
@@ -4315,7 +4330,7 @@ index 153496da90a..b2811bfa7fa 100644
    void SetVideoSurfaceBounds(JNIEnv* env, int x, int y, int width, int height);
  
    jni_zero::ScopedJavaLocalRef<jobject> GetAudioOutputManager(JNIEnv* env);
-@@ -109,15 +110,12 @@ class StarboardBridge {
+@@ -109,15 +110,13 @@ class StarboardBridge {
  
    void HideSplashScreen(JNIEnv* env) const;
  
@@ -4327,6 +4342,7 @@ index 153496da90a..b2811bfa7fa 100644
    std::string GetBrandAndModel(JNIEnv* env) const;
 -  void SetFrameRate(JNIEnv* env, float frame_rate) const;
    void EnterPIP(JNIEnv* env) const;
++  void OpenUpdater(JNIEnv* env) const;
    bool HasSystemFeature(JNIEnv* env, const char* feature_name) const;
 -  void ShowAlertDialog(JNIEnv* env, const char* title, const char* message) const;
  
@@ -4766,10 +4782,10 @@ index 00000000000..58e3fba6478
 +}
 diff --git a/third_party/blink/renderer/modules/cobalt/h5vcc_astryx_tube/h_5_vcc_astryx_tube.cc b/third_party/blink/renderer/modules/cobalt/h5vcc_astryx_tube/h_5_vcc_astryx_tube.cc
 new file mode 100644
-index 00000000000..69717a83c5d
+index 00000000000..7d3125757dc
 --- /dev/null
 +++ b/third_party/blink/renderer/modules/cobalt/h5vcc_astryx_tube/h_5_vcc_astryx_tube.cc
-@@ -0,0 +1,191 @@
+@@ -0,0 +1,205 @@
 +#include "third_party/blink/renderer/modules/cobalt/h5vcc_astryx_tube/h_5_vcc_astryx_tube.h"
 +
 +#include "build/build_config.h"
@@ -4891,6 +4907,20 @@ index 00000000000..69717a83c5d
 +#endif
 +}
 +
++void H5vccAstryxTube::OpenUpdater() {
++  if (!IsTrustedOrigin()) {
++    return;
++  }
++#if BUILDFLAG(IS_ANDROID)
++  auto* bridge = starboard::StarboardBridge::GetInstance();
++  if (!bridge) {
++    return;
++  }
++  auto* env = base::android::AttachCurrentThread();
++  bridge->OpenUpdater(env);
++#endif
++}
++
 +bool H5vccAstryxTube::EnsureReceiverIsBound() {
 +  if (service_.is_bound()) {
 +    return true;
@@ -4963,10 +4993,10 @@ index 00000000000..69717a83c5d
 +}  // namespace blink
 diff --git a/third_party/blink/renderer/modules/cobalt/h5vcc_astryx_tube/h_5_vcc_astryx_tube.h b/third_party/blink/renderer/modules/cobalt/h5vcc_astryx_tube/h_5_vcc_astryx_tube.h
 new file mode 100644
-index 00000000000..87a7ca27dd1
+index 00000000000..87e439fe3c9
 --- /dev/null
 +++ b/third_party/blink/renderer/modules/cobalt/h5vcc_astryx_tube/h_5_vcc_astryx_tube.h
-@@ -0,0 +1,51 @@
+@@ -0,0 +1,52 @@
 +#ifndef THIRD_PARTY_BLINK_RENDERER_MODULES_COBALT_H5VCC_ASTRYX_TUBE_H_5_VCC_ASTRYX_TUBE_H_
 +#define THIRD_PARTY_BLINK_RENDERER_MODULES_COBALT_H5VCC_ASTRYX_TUBE_H_5_VCC_ASTRYX_TUBE_H_
 +
@@ -4998,6 +5028,7 @@ index 00000000000..87a7ca27dd1
 +  WTF::String GetArchitecture(ScriptState* script_state,
 +                              ExceptionState& exception_state);
 +  void EnterPIP();
++  void OpenUpdater();
 +  bool SetUserAgent(ScriptState* script_state,
 +                    const WTF::String& user_agent,
 +                    ExceptionState& exception_state);
@@ -5020,10 +5051,10 @@ index 00000000000..87a7ca27dd1
 +#endif  // THIRD_PARTY_BLINK_RENDERER_MODULES_COBALT_H5VCC_ASTRYX_TUBE_H_5_VCC_ASTRYX_TUBE_H_
 diff --git a/third_party/blink/renderer/modules/cobalt/h5vcc_astryx_tube/h_5_vcc_astryx_tube.idl b/third_party/blink/renderer/modules/cobalt/h5vcc_astryx_tube/h_5_vcc_astryx_tube.idl
 new file mode 100644
-index 00000000000..5e84ead5311
+index 00000000000..ada259d582c
 --- /dev/null
 +++ b/third_party/blink/renderer/modules/cobalt/h5vcc_astryx_tube/h_5_vcc_astryx_tube.idl
-@@ -0,0 +1,15 @@
+@@ -0,0 +1,16 @@
 +[
 +    Exposed=Window,
 +    SecureContext
@@ -5034,6 +5065,7 @@ index 00000000000..5e84ead5311
 +  [CallWith=ScriptState, RaisesException]
 +  DOMString GetArchitecture();
 +  void EnterPIP();
++  void OpenUpdater();
 +  [CallWith=ScriptState, RaisesException]
 +  boolean SetUserAgent(DOMString user_agent);
 +  [CallWith=ScriptState, RaisesException]

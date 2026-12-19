@@ -58,6 +58,9 @@ function dispatchCustomAction(action, parameters) {
     case 'ENTER_PIP':
       window.h5vcc?.astryxtube?.EnterPIP?.();
       break;
+    case 'CHECK_UPDATES':
+      window.h5vcc?.astryxtube?.OpenUpdater?.();
+      break;
     case 'TOGGLE_FPS_OVERLAY': {
       const next = !configRead('enableFpsOverlay');
       configWrite('enableFpsOverlay', next);

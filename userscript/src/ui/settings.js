@@ -200,6 +200,13 @@ export default function showAstryxSettings(update = false, parameters = null) {
       icon: 'YOUTUBE_SHORTS_FILL_24',
       value: 'enableShorts',
     },
+    {
+      name: 'Check for Updates',
+      subtitle: `Current version v${getAppVersion()} • GitHub Releases`,
+      icon: 'SETTINGS',
+      value: null,
+      action: { customAction: { action: 'CHECK_UPDATES' } },
+    },
   ];
 
   const buttons = settings.map((setting, idx) => {

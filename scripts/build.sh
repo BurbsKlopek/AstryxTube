@@ -54,6 +54,10 @@ for d in mdpi hdpi xhdpi xxhdpi xxxhdpi; do
 done
 cp -- "${ROOT_DIR}/cobalt-overlay/cobalt/shell/embedded_resources/loader_embedded_resources/splash.png" \
       "${COLIMA_SRC}/cobalt/shell/embedded_resources/loader_embedded_resources/splash.png"
+cp -- "${ROOT_DIR}/cobalt-overlay/cobalt/android/apk/app/src/main/java/dev/cobalt/coat/AstryxTubeUpdater.java" \
+      "${COLIMA_SRC}/cobalt/android/apk/app/src/main/java/dev/cobalt/coat/AstryxTubeUpdater.java"
+cp -- "${ROOT_DIR}/cobalt-overlay/cobalt/android/apk/app/src/main/java/dev/cobalt/coat/AstryxTubeUpdateReceiver.java" \
+      "${COLIMA_SRC}/cobalt/android/apk/app/src/main/java/dev/cobalt/coat/AstryxTubeUpdateReceiver.java"
 
 docker run --rm --platform linux/amd64 \
   -v /mnt/lima-colima/cobalt-work:/work \
