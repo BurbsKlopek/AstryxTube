@@ -64,6 +64,22 @@ function dispatchCustomAction(action, parameters) {
       showToast('AstryxTube', next ? 'FPS Overlay: On' : 'FPS Overlay: Off');
       break;
     }
+    case 'TOGGLE_CLOCK': {
+      const currentlyVisible = Boolean(
+        configRead('enableClock') && !configRead('clockHideWhenVideoPlaying')
+      );
+      if (currentlyVisible) {
+        configWrite('enableClock', false);
+        showToast('AstryxTube', 'Clock: Off');
+      } else {
+        if (configRead('clockHideWhenVideoPlaying')) {
+          configWrite('clockHideWhenVideoPlaying', false);
+        }
+        configWrite('enableClock', true);
+        showToast('AstryxTube', 'Clock: On');
+      }
+      break;
+    }
     case 'SHOW_TOAST':
       showToast('AstryxTube', parameters);
       break;
@@ -132,6 +148,13 @@ export function patchResolveCommand() {
           ?.actionPanel?.overlayPanelRenderer?.content?.overlayPanelItemListRenderer?.items;
       if (Array.isArray(items)) {
         for (const item of items) {
+          if (
+            item?.compactLinkRenderer?.__astryxPip ||
+            item?.compactLinkRenderer?.__astryxFps ||
+            item?.compactLinkRenderer?.__astryxClock
+          ) {
+            continue;
+          }
           const iconType = item?.compactLinkRenderer?.icon?.iconType;
           if (iconType === 'SLOW_MOTION_VIDEO' || iconType === 'SPEEDOMETER') {
             if (item.compactLinkRenderer.subtitle) {
@@ -180,6 +203,30 @@ export function patchResolveCommand() {
           );
           fpsBtn.compactLinkRenderer.__astryxFps = true;
           items.push(fpsBtn);
+        }
+
+        // Quick in-player toggle for On-Screen Clock
+        const clockOn = Boolean(
+          configRead('enableClock') && !configRead('clockHideWhenVideoPlaying')
+        );
+        const existingClock = items.find((it) => it?.compactLinkRenderer?.__astryxClock);
+        if (existingClock) {
+          if (existingClock.compactLinkRenderer.title) {
+            existingClock.compactLinkRenderer.title.simpleText = clockOn
+              ? 'Clock: On'
+              : 'Clock: Off';
+          }
+        } else {
+          const clockBtn = buttonItem(
+            { title: clockOn ? 'Clock: On' : 'Clock: Off', subtitle: 'AstryxTube' },
+            { icon: 'TIMER' },
+            [
+              { customAction: { action: 'TOGGLE_CLOCK' } },
+              { signalAction: { signal: 'POPUP_BACK' } },
+            ]
+          );
+          clockBtn.compactLinkRenderer.__astryxClock = true;
+          items.push(clockBtn);
         }
       }
     }

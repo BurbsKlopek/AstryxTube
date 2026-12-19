@@ -1,5 +1,5 @@
 diff --git a/cobalt/android/BUILD.gn b/cobalt/android/BUILD.gn
-index a78eda338b1..641ea2782ec 100644
+index a78eda338b1..f2e1a117c2a 100644
 --- a/cobalt/android/BUILD.gn
 +++ b/cobalt/android/BUILD.gn
 @@ -5,6 +5,15 @@ import("//cobalt/build/configs/cobalt.gni")
@@ -45,8 +45,8 @@ index a78eda338b1..641ea2782ec 100644
 -  keystore_path = "../../../../.android/debug.keystore"
 -  keystore_name = "androiddebugkey"
 -  keystore_password = "android"
-+  version_code = "111"
-+  version_name = "1.0.11"
++  version_code = "112"
++  version_name = "1.0.12"
 +  keystore_path = astryxtube_keystore_path
 +  keystore_name = astryxtube_keystore_name
 +  keystore_password = astryxtube_keystore_password
@@ -3359,7 +3359,7 @@ index 00000000000..6bc5c12b45b
 +}
 diff --git a/cobalt/browser/h5vcc_astryxtube/h5vcc_astryxtube_impl.cc b/cobalt/browser/h5vcc_astryxtube/h5vcc_astryxtube_impl.cc
 new file mode 100644
-index 00000000000..22968f95823
+index 00000000000..b6e9efc3331
 --- /dev/null
 +++ b/cobalt/browser/h5vcc_astryxtube/h5vcc_astryxtube_impl.cc
 @@ -0,0 +1,93 @@
@@ -3420,7 +3420,7 @@ index 00000000000..22968f95823
 +    return;
 +  }
 +#endif
-+  std::move(callback).Run("1.0.11");
++  std::move(callback).Run("1.0.12");
 +}
 +
 +void H5vccAstryxTubeImpl::GetArchitecture(GetArchitectureCallback callback) {
@@ -4766,7 +4766,7 @@ index 00000000000..58e3fba6478
 +}
 diff --git a/third_party/blink/renderer/modules/cobalt/h5vcc_astryx_tube/h_5_vcc_astryx_tube.cc b/third_party/blink/renderer/modules/cobalt/h5vcc_astryx_tube/h_5_vcc_astryx_tube.cc
 new file mode 100644
-index 00000000000..2d84c06cb0d
+index 00000000000..69717a83c5d
 --- /dev/null
 +++ b/third_party/blink/renderer/modules/cobalt/h5vcc_astryx_tube/h_5_vcc_astryx_tube.cc
 @@ -0,0 +1,191 @@
@@ -4856,7 +4856,7 @@ index 00000000000..2d84c06cb0d
 +  auto* env = base::android::AttachCurrentThread();
 +  return String::FromUTF8(bridge->GetVersion(env));
 +#else
-+  return "1.0.11";
++  return "1.0.12";
 +#endif
 +}
 +
